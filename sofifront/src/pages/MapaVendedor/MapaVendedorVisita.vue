@@ -5,7 +5,12 @@
         <!-- Filtros -->
         <div class="row q-col-gutter-xs items-center">
           <div class="col-6 col-sm-3 col-md-2">
-            <q-input v-model="fecha" label="Fecha" type="date" dense outlined @update:model-value="buscar"/>
+            <q-input v-model="fechaInicio" label="Fecha inicio" type="date" dense outlined
+                     @update:model-value="cambiarFecha('inicio')"/>
+          </div>
+          <div class="col-6 col-sm-3 col-md-2">
+            <q-input v-model="fechaFin" label="Fecha fin" type="date" dense outlined
+                     @update:model-value="cambiarFecha('fin')"/>
           </div>
           <div class="col-6 col-sm-3 col-md-2">
             <!-- Filtra los clientes del mapa y de las tablas por el tipo de producto
@@ -14,8 +19,10 @@
                       emit-value map-options/>
           </div>
           <div class="col-12 col-sm-6 col-md-3">
-            <q-select v-model="vendedor" label="Vendedor" dense outlined :options="opcionesVendedor"
-                      emit-value map-options/>
+            <!-- Vacio = no se muestra nada hasta elegir vendedores. -->
+            <q-select v-model="vendedores" label="Vendedores" dense outlined :options="opcionesVendedor"
+                      multiple use-chips clearable emit-value map-options
+                      :hint="vendedores.length ? '' : 'Elige uno o más vendedores'" hide-bottom-space/>
           </div>
           <div class="col-12 col-sm-auto">
             <!-- Ruta normal: clientes que tienen marcado el dia. Fuera de ruta: no les
@@ -41,7 +48,7 @@
                     <q-item-label caption>Lo que se ve en pantalla: por vendedor y por cliente</q-item-label>
                   </q-item-section>
                 </q-item>
-                <q-item clickable v-close-popup @click="exportarVisitas">
+                <q-item clickable v-close-popup :disable="!vendedores.length" @click="exportarVisitas">
                   <q-item-section avatar><q-icon name="schedule" color="green-8"/></q-item-section>
                   <q-item-section>
                     <q-item-label>Registro de visitas</q-item-label>
@@ -71,8 +78,7 @@
               </tr>
               </thead>
               <tbody>
-              <tr v-for="r in resumen" :key="r.CodAut" class="cursor-pointer"
-                  :class="vendedor === r.CodAut ? 'bg-blue-1' : ''" @click="vendedor = vendedor === r.CodAut ? null : r.CodAut">
+              <tr v-for="r in resumen" :key="r.CodAut">
                 <td class="text-left ellipsis" style="max-width: 120px">{{ $filters.capitalize(r.nombre) }}</td>
                 <td class="text-center">{{ r.total }}</td>
                 <td class="text-center">{{ r.ruta }}/<span class="text-purple-8">{{ r.fuera }}</span></td>
@@ -84,7 +90,7 @@
                 <td class="text-right">{{ r.bs.toFixed(2) }}</td>
               </tr>
               <tr v-if="!resumen.length">
-                <td colspan="9" class="text-center text-grey-7">{{ loading ? 'Cargando…' : 'Sin datos' }}</td>
+                <td colspan="9" class="text-center text-grey-7">{{ loading ? 'Cargando…' : (vendedores.length ? 'Sin datos' : 'Elige uno o más vendedores') }}</td>
               </tr>
               </tbody>
               <tfoot v-if="resumen.length > 1">
@@ -103,7 +109,7 @@
             </q-markup-table>
 
             <q-table flat bordered dense class="tabla-compacta tabla-clientes q-mt-xs"
-                     :rows="clientesFiltrados" :columns="columnas" row-key="clave"
+                     :rows="clientesFiltrados" :columns="columnasTabla" row-key="clave"
                      :filter="buscarCliente" :rows-per-page-options="[0]" hide-bottom
                      virtual-scroll :virtual-scroll-item-size="22">
               <template v-slot:top>
@@ -117,6 +123,7 @@
               </template>
               <template v-slot:body="props">
                 <q-tr :props="props" class="cursor-pointer" @click="enfocar(props.row)">
+                  <q-td v-if="variosDias" key="fecha" :props="props">{{ fechaCorta(props.row.fecha) }}</q-td>
                   <q-td key="Cod_Aut" :props="props">{{ props.row.Cod_Aut }}</q-td>
                   <q-td key="Nombres" :props="props" class="ellipsis" style="max-width: 150px">
                     {{ props.row.Nombres }}
@@ -151,7 +158,7 @@
               <l-map ref="mapa" v-model:zoom="zoom" v-model:center="center" :use-global-leaflet="true">
                 <l-tile-layer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" layer-type="base"
                               name="OpenStreetMap"/>
-                <l-marker v-for="c in clientesMapa" :key="c.clave"
+                <l-marker v-for="c in clientesMapa" :key="c.claveMapa"
                           :lat-lng="[parseFloat(c.Latitud), parseFloat(c.longitud)]">
                   <l-icon :icon-size="[0, 0]" :icon-anchor="[0, 0]" class-name="icono-vacio">
                     <div class="marcador" :class="['bg-' + colorEstado(c.estado), c.en_ruta ? '' : 'marcador-fuera']">
@@ -161,6 +168,10 @@
                   <l-tooltip :options="{direction: 'top', offset: [8, -4]}">
                     <div class="tip">
                       <div class="text-weight-bold">{{ c.Cod_Aut }} · {{ c.Nombres }}</div>
+                      <div v-if="variosDias">
+                        Fecha: {{ fechaCorta(c.fecha) }}
+                        <template v-if="c.registros > 1"> · {{ c.registros }} días en el rango</template>
+                      </div>
                       <div>
                         <b :class="'text-' + colorEstado(c.estado)">{{ c.estado || 'SIN VISITA' }}</b>
                         · <span :class="c.en_ruta ? '' : 'text-purple-8 text-weight-bold'">{{ c.en_ruta ? 'En ruta' : 'Fuera de ruta' }}</span>
@@ -226,11 +237,13 @@ export default {
     return {
       center: [-17.969721, -67.114493],
       zoom: 13,
-      fecha: moment().format('YYYY-MM-DD'),
+      fechaInicio: moment().format('YYYY-MM-DD'),
+      fechaFin: moment().format('YYYY-MM-DD'),
       loading: false,
       exportando: false,
       users: [],
-      vendedor: null,
+      // CodAut de los vendedores elegidos; vacio = no se muestra nada.
+      vendedores: [],
       ruta: 'TODOS',
       buscarCliente: '',
       tipo: '',
@@ -254,8 +267,18 @@ export default {
       return [{ label: 'TODOS', value: '' }].concat(this.tipos.map(t => ({ label: t.nombre, value: t.nombre })))
     },
     opcionesVendedor () {
-      return [{ label: 'Todos', value: null }].concat(
-        this.users.map(u => ({ label: this.$filters.capitalize(u.nombreCompleto), value: u.CodAut })))
+      return this.users.map(u => ({ label: this.$filters.capitalize(u.nombreCompleto), value: u.CodAut }))
+    },
+    variosDias () {
+      return this.fechaInicio !== this.fechaFin
+    },
+    // Con varios dias cada fila es un cliente en un dia: se agrega la fecha.
+    columnasTabla () {
+      if (!this.variosDias) return this.columnas
+      return [{ name: 'fecha', label: 'Fecha', field: 'fecha', align: 'left', sortable: true }].concat(this.columnas)
+    },
+    rangoTexto () {
+      return this.variosDias ? this.fechaInicio + '_' + this.fechaFin : this.fechaInicio
     },
     // Clientes con los filtros de ruta y de tipo de producto aplicados. Con un
     // tipo elegido quedan solo los clientes que pidieron ese tipo, con el
@@ -266,7 +289,13 @@ export default {
         u.clientes.forEach(c => {
           if (this.ruta === 'RUTA' && !c.en_ruta) return
           if (this.ruta === 'FUERA' && c.en_ruta) return
-          const fila = { ...c, clave: u.CodAut + '-' + c.Cod_Aut, vendedorId: u.CodAut, vendedor: u.nombreCompleto }
+          const fila = {
+            ...c,
+            clave: u.CodAut + '-' + c.Cod_Aut + '-' + c.fecha,
+            claveMapa: u.CodAut + '-' + c.Cod_Aut,
+            vendedorId: u.CodAut,
+            vendedor: u.nombreCompleto
+          }
           if (this.tipo) {
             const p = (c.pedido_por_tipo || {})[this.tipo]
             if (!p) return
@@ -285,20 +314,34 @@ export default {
       return filas
     },
     clientesFiltrados () {
-      if (!this.vendedor) return this.clientesPorRuta
-      return this.clientesPorRuta.filter(c => c.vendedorId === this.vendedor)
+      if (!this.vendedores.length) return []
+      return this.clientesPorRuta.filter(c => this.vendedores.includes(c.vendedorId))
     },
+    // Un marcador por cliente: con varios dias se muestra el ultimo dia con
+    // visita o pedido (o el ultimo dia, si nunca se lo atendio).
     clientesMapa () {
-      return this.clientesFiltrados.filter(c => this.coordenadaValida(c.Latitud, c.longitud))
+      const porCliente = {}
+      this.clientesFiltrados
+        .filter(c => this.coordenadaValida(c.Latitud, c.longitud))
+        .forEach(c => {
+          const previo = porCliente[c.claveMapa]
+          const registros = (previo ? previo.registros : 0) + 1
+          if (!previo || c.estado || !previo.estado) porCliente[c.claveMapa] = { ...c, registros }
+          else previo.registros = registros
+        })
+      return Object.values(porCliente)
     },
+    // Solo los vendedores elegidos (ninguno si no se eligio).
     resumen () {
-      return this.users.map(u => {
-        const filas = this.clientesPorRuta.filter(c => c.vendedorId === u.CodAut)
-        return { CodAut: u.CodAut, nombre: u.nombreCompleto, ...this.contar(filas) }
-      })
+      return this.users
+        .filter(u => this.vendedores.includes(u.CodAut))
+        .map(u => {
+          const filas = this.clientesPorRuta.filter(c => c.vendedorId === u.CodAut)
+          return { CodAut: u.CodAut, nombre: u.nombreCompleto, ...this.contar(filas) }
+        })
     },
     totales () {
-      return this.contar(this.clientesPorRuta)
+      return this.contar(this.clientesFiltrados)
     },
     tarjetas () {
       const t = this.contar(this.clientesFiltrados)
@@ -333,6 +376,17 @@ export default {
     colorEstado (estado) {
       return COLORES[estado] || 'grey'
     },
+    fechaCorta (f) {
+      return f ? moment(f).format('DD/MM') : ''
+    },
+    // Mantiene inicio <= fin y vuelve a buscar.
+    cambiarFecha (cual) {
+      if (this.fechaInicio && this.fechaFin && this.fechaInicio > this.fechaFin) {
+        if (cual === 'inicio') this.fechaFin = this.fechaInicio
+        else this.fechaInicio = this.fechaFin
+      }
+      if (this.fechaInicio && this.fechaFin) this.buscar()
+    },
     hora (h) {
       return h ? String(h).substring(0, 5) : ''
     },
@@ -355,12 +409,13 @@ export default {
     },
     buscar () {
       this.loading = true
-      this.$api.post('mapaVendedorVisita', { fecha: this.fecha }).then(res => {
+      this.$api.post('mapaVendedorVisita', { fechaInicio: this.fechaInicio, fechaFin: this.fechaFin }).then(res => {
         this.users = res.data.users || []
         this.tipos = res.data.tipos || []
-        if (this.vendedor && !this.users.some(u => u.CodAut === this.vendedor)) this.vendedor = null
-      }).catch(() => {
-        this.$q.notify({ type: 'negative', message: 'No se pudo cargar el mapa de visitas' })
+        this.vendedores = this.vendedores.filter(id => this.users.some(u => u.CodAut === id))
+      }).catch(err => {
+        const mensaje = (err.response && err.response.data && err.response.data.message) || 'No se pudo cargar el mapa de visitas'
+        this.$q.notify({ type: 'negative', message: mensaje })
       }).finally(() => {
         this.loading = false
       })
@@ -371,13 +426,13 @@ export default {
       this.exportando = true
       try {
         const { data } = await this.$api.get('mapaVendedorVisita/excel-visitas', {
-          params: { fecha: this.fecha, vendedor: this.vendedor || '', ruta: this.ruta },
+          params: { fechaInicio: this.fechaInicio, fechaFin: this.fechaFin, vendedores: this.vendedores, ruta: this.ruta },
           responseType: 'blob'
         })
         const url = URL.createObjectURL(data)
         const a = document.createElement('a')
         a.href = url
-        a.download = 'visitas_' + this.fecha + '.xlsx'
+        a.download = 'visitas_' + this.rangoTexto + '.xlsx'
         a.click()
         URL.revokeObjectURL(url)
       } catch (err) {
@@ -393,8 +448,7 @@ export default {
     exportarExcel () {
       const filtro = { TODOS: 'Completo', RUTA: 'Ruta normal', FUERA: 'Fuera de ruta' }[this.ruta]
       const tipo = this.tipo || 'TODOS'
-      const vendedores = this.vendedor ? this.resumen.filter(r => r.CodAut === this.vendedor) : this.resumen
-      const resumen = vendedores.map(r => ({ ...r, bs: Number(r.bs.toFixed(2)), efectividad: r.efectividad + '%' }))
+      const resumen = this.resumen.map(r => ({ ...r, bs: Number(r.bs.toFixed(2)), efectividad: r.efectividad + '%' }))
       if (resumen.length > 1) {
         const t = this.contar(this.clientesFiltrados)
         resumen.push({ ...t, nombre: 'TOTAL', bs: Number(t.bs.toFixed(2)), efectividad: t.efectividad + '%' })
@@ -419,6 +473,7 @@ export default {
         {
           sheet: 'Clientes',
           columns: [
+            { label: 'Fecha', value: 'fecha' },
             { label: 'Vendedor', value: 'vendedor' },
             { label: 'Código', value: 'Cod_Aut' },
             { label: 'CI/NIT', value: 'Id' },
@@ -442,7 +497,7 @@ export default {
           content: this.clientesFiltrados
         }
       ], {
-        fileName: ['Visitas', this.fecha, tipo, filtro].join('_').replace(/[^a-zA-Z0-9_-]+/g, '_'),
+        fileName: ['Visitas', this.rangoTexto, tipo, filtro].join('_').replace(/[^a-zA-Z0-9_-]+/g, '_'),
         extraLength: 2
       })
     }

@@ -190,6 +190,20 @@
               <div class="text-subtitle2">Cel: {{ cliente.Telf }}</div>
               <div class="text-subtitle2">{{ cliente.Direccion }}</div>
               <div class="text-subtitle2">{{ cliente.Canal }}</div>
+              <!-- Empresa obligatoria: si el cliente no la tiene, se llena aqui
+                   antes de poder realizar el pedido. -->
+              <q-input dense outlined :model-value="empresa" @update:model-value="v => empresa = String(v || '').toUpperCase()"
+                       label="Empresa *" maxlength="150" class="q-my-xs"
+                       :bg-color="tieneEmpresa ? undefined : 'red-1'"
+                       :error="!tieneEmpresa" error-message="Llene la empresa para poder realizar el pedido"
+                       @keyup.enter="guardarEmpresa">
+                <template v-slot:after>
+                  <q-btn v-if="empresaCambiada" round dense flat icon="save" color="primary"
+                         :loading="guardandoEmpresa" @click="guardarEmpresa">
+                    <q-tooltip>Guardar empresa</q-tooltip>
+                  </q-btn>
+                </template>
+              </q-input>
               <div class="text-subtitle2">Monto Deuda:
                 <q-badge color="negative">{{ cliente.totdeuda }} Bs</q-badge>
                 NumPedidos:
@@ -259,7 +273,7 @@
           <div class="row">
             <div class="col-12 col-sm-6">
               <q-btn :loading="loading" class="q-ma-xs" @click="clickpedido" label="realizar pedido" color="positive"
-                     style="width: 100%;" icon="shopping_cart"/>
+                     style="width: 100%;" icon="shopping_cart" :disable="!tieneEmpresa || empresaCambiada"/>
             </div>
             <div class="col-12 col-sm-6">
               <q-btn :loading="loading" class="q-ma-xs" @click="clickretornar" label="retornar" color="warning"
@@ -535,7 +549,10 @@
                   </q-item-section>
                   <q-item-section>
                     <q-item-label class="text-weight-medium mas-nombre">{{ m.Producto }}</q-item-label>
-                    <q-item-label class="mas-detalle text-grey-7">{{ m.cod_prod }} · moda <b class="text-primary">{{ m.moda }} {{ m.moda_unidad }}</b> ({{ m.moda_veces }} de {{ m.veces }}) · últ. {{ m.ultima }}</q-item-label>
+                    <q-item-label class="mas-detalle text-grey-7">{{ m.cod_prod }} ·
+                      <template v-if="m.sugerencia === 'mediana'">mediana <b class="text-deep-orange-8">{{ m.moda }} {{ m.moda_unidad }}</b> (sin moda, {{ m.veces }} compras)</template>
+                      <template v-else>moda <b class="text-primary">{{ m.moda }} {{ m.moda_unidad }}</b> ({{ m.moda_veces }} de {{ m.veces }})</template>
+                      · últ. {{ m.ultima }}</q-item-label>
                   </q-item-section>
                   <q-item-section side>
                     <q-btn round dense unelevated size="xs"
@@ -946,6 +963,9 @@ export default {
     return {
       diasSemana: DIAS_SEMANA,
       dia: diaGuardado(),
+      // Empresa del cliente: sin ella no se puede hacer el pedido.
+      empresa: '',
+      guardandoEmpresa: false,
       // Fotos del cliente en el dialogo de opciones
       fotos: [],
       cargandoFotos: false,
@@ -1660,7 +1680,31 @@ export default {
         this.$q.notify({message: 'Agregado ' + producto.Producto + cant, color: 'positive', icon: 'add_circle', timeout: 1500})
       }
     },
+    // Graba solo la empresa del cliente y la deja al dia en la lista.
+    guardarEmpresa() {
+      const empresa = String(this.empresa || '').trim()
+      if (!empresa) {
+        this.$q.notify({type: 'negative', message: 'Escriba la empresa del cliente'})
+        return
+      }
+      const cliente = this.cliente
+      this.guardandoEmpresa = true
+      this.$api.put('cliente/' + cliente.Cod_Aut + '/empresa', {Empresa: empresa}).then(res => {
+        cliente.Empresa = res.data.Empresa
+        if (this.cliente === cliente) this.empresa = res.data.Empresa
+        this.$q.notify({type: 'positive', message: 'Empresa guardada'})
+      }).catch(err => {
+        this.$q.notify({type: 'negative', message: err.response?.data?.message || 'No se pudo guardar la empresa'})
+      }).finally(() => {
+        this.guardandoEmpresa = false
+      })
+    },
     clickpedido() {
+      // Sin empresa guardada no se hace el pedido.
+      if (!this.tieneEmpresa || this.empresaCambiada) {
+        this.$q.notify({type: 'warning', message: 'Primero llene y guarde la empresa del cliente'})
+        return
+      }
       this.clienteBonificacion = null
       this.coment = ''
       this.horario = ''
@@ -1706,6 +1750,7 @@ export default {
     clickopciones(cliente) {
       this.modalopciones = true
       this.cliente = cliente
+      this.empresa = String(cliente.Empresa || '').trim()
       this.comentario = {}
       this.cargarFotos()
 
@@ -1920,6 +1965,14 @@ export default {
     },
   },
   computed: {
+    // La empresa grabada del cliente (la que vale para dejar hacer el pedido).
+    tieneEmpresa() {
+      return String(this.cliente.Empresa || '').trim() !== ''
+    },
+    // Lo escrito en el modal todavia no se guardo.
+    empresaCambiada() {
+      return String(this.empresa || '').trim() !== String(this.cliente.Empresa || '').trim()
+    },
     // Contado / Credito / Boleta anterior segun el cliente.
     tiposPago() {
       return reglasPedido.tiposPago(this.cliente)

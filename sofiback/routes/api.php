@@ -355,6 +355,7 @@ Route::group(['middleware'=>'auth:sanctum'],function (){
     Route::get('/clientes/excel',[\App\Http\Controllers\ClienteController::class,'exportarExcel']);
     // Pareto de clientes del preventista (permiso paretoclientes): quien le pidio un producto y cuando.
     Route::get('/pareto-clientes/vendedores',[\App\Http\Controllers\ParetoClienteController::class,'vendedores']);
+    Route::get('/pareto-clientes/tipos',[\App\Http\Controllers\ParetoClienteController::class,'tipos']);
     Route::get('/pareto-clientes/grupos',[\App\Http\Controllers\ParetoClienteController::class,'grupos']);
     Route::get('/pareto-clientes/productos',[\App\Http\Controllers\ParetoClienteController::class,'productos']);
     Route::get('/pareto-clientes',[\App\Http\Controllers\ParetoClienteController::class,'index']);
@@ -376,6 +377,7 @@ Route::group(['middleware'=>'auth:sanctum'],function (){
     Route::get('/clientes/mis-altas',[\App\Http\Controllers\ClienteController::class,'misAltas']);
     Route::post('/clientes/{cliente}/aprobar',[\App\Http\Controllers\ClienteController::class,'aprobar'])->where('cliente', '[0-9]+');
     Route::get('/cliente/{cliente}/mas-pedidos',[\App\Http\Controllers\ClienteController::class,'masPedidos'])->where('cliente', '[0-9]+');
+    Route::put('/cliente/{cliente}/empresa',[\App\Http\Controllers\ClienteController::class,'guardarEmpresa'])->where('cliente', '[0-9]+');
     Route::post('/desbloquear',[\App\Http\Controllers\ClienteController::class,'desbloquear']);
     Route::get('/listapersonal',[\App\Http\Controllers\ClienteController::class,'listapersonal']);
     Route::get('/personalCliente',[\App\Http\Controllers\ClienteController::class,'personalCliente']);

@@ -175,7 +175,7 @@
                   <div class="col-12 col-md-3"><q-input v-model="cliente.Telf" label="Teléfono" dense outlined maxlength="100"/></div>
                   <div class="col-12 col-md-3"><q-input v-model="cliente.Correcli" label="Email" dense outlined maxlength="50"/></div>
                   <div class="col-12 col-md-6"><q-input v-model="cliente.Direccion" label="Dirección" dense outlined maxlength="100"/></div>
-                  <div class="col-12 col-md-3"><q-input v-model="cliente.Empresa" label="Empresa" dense outlined maxlength="150"/></div>
+                  <div class="col-12 col-md-3"><q-input :model-value="cliente.Empresa" @update:model-value="v => cliente.Empresa = String(v || '').toUpperCase()" label="Empresa" dense outlined maxlength="150"/></div>
                   <!-- Sin uso: se ocultan, pero los valores se conservan al guardar.
                   <div class="col-12 col-md-3"><q-input v-model="cliente.profecion" label="Profesión" dense outlined maxlength="60"/></div>
                   <div class="col-6 col-md-2"><q-input v-model="cliente.sexo" label="Sexo" dense outlined maxlength="20"/></div>
@@ -466,7 +466,13 @@ export default {
         {label: 'Crédito', name: 'acepta_credito', field: 'acepta_credito', align: 'center', sortable: true},
         {label: 'Ventas', name: 'aprobado_ventas', field: 'aprobado_ventas', align: 'center', sortable: true},
         {label: 'Logística', name: 'aprobado_logistica', field: 'aprobado_logistica', align: 'center', sortable: true},
-        {label: 'Estado', name: 'venta', field: 'venta', align: 'center', sortable: true}
+        {label: 'Estado', name: 'venta', field: 'venta', align: 'center', sortable: true},
+        // Solo los clientes dados de alta desde este sistema tienen quien y
+        // cuando; los que vienen del sistema anterior salen con guion.
+        {label: 'Creado por', name: 'creado_por_nombre', field: r => r.creado_por_nombre || '', align: 'left', sortable: true,
+          format: v => v || '—'},
+        {label: 'Fecha creación', name: 'creado_en', field: r => r.creado_en || '', align: 'left', sortable: true,
+          format: v => v ? v.substring(8, 10) + '/' + v.substring(5, 7) + '/' + v.substring(0, 4) + ' ' + v.substring(11, 16) : '—'}
       ],
       vendedoresFiltrados: [],
       exportando: false

@@ -39,7 +39,7 @@
         </q-chip>
       </div>
       <div class="barra-estados q-mt-xs">
-        <div v-for="e in estados" :key="e.clave" :class="'bg-' + e.color"
+        <div v-for="e in estadosBarra" :key="e.clave" :class="'bg-' + e.color"
              :style="{ width: (totales.total ? totales[e.campo] * 100 / totales.total : 0) + '%' }">
           <q-tooltip>{{ e.label }}: {{ totales[e.campo] }}</q-tooltip>
         </div>
@@ -126,7 +126,7 @@
                   <div class="text-weight-bold text-black">{{ money(v.total) }}</div>
                   <div class="text-caption">{{ v.tipo_pago }}</div>
                   <div class="row no-wrap">
-                    <q-btn dense flat round size="sm" icon="picture_as_pdf" color="red-8"
+                    <q-btn v-if="v.estado !== 'ANULADO'" dense flat round size="sm" icon="picture_as_pdf" color="red-8"
                            :loading="descargando === v.factura_id" @click.stop="descargarBoleta(v)">
                       <q-tooltip>Descargar boleta</q-tooltip>
                     </q-btn>
@@ -192,7 +192,9 @@ export default {
         { clave: 'RETORNO PARCIAL', label: 'Retorno parcial', campo: 'retorno', color: 'deep-orange-5' },
         { clave: 'NO ENTREGADO', label: 'No entregado', campo: 'no_entregados', color: 'amber-7' },
         { clave: 'RECHAZADO', label: 'Rechazado', campo: 'rechazados', color: 'red-6' },
-        { clave: 'PENDIENTE', label: 'Pendiente', campo: 'pendientes', color: 'blue-grey-4' }
+        { clave: 'PENDIENTE', label: 'Pendiente', campo: 'pendientes', color: 'blue-grey-4' },
+        // No va en el camion: se muestra pero no cuenta en el avance.
+        { clave: 'ANULADO', label: 'Anulado', campo: 'anulados', color: 'red-10' }
       ]
     }
   },
@@ -204,6 +206,9 @@ export default {
         { label: 'Retorno', valor: this.retorno, clase: 'text-orange' },
         { label: 'No pedidos', valor: this.nopedido, clase: 'text-red' }
       ]
+    },
+    estadosBarra () {
+      return this.estados.filter(e => e.clave !== 'ANULADO')
     },
     delCamion () {
       return this.placa ? this.comprobantes.filter(c => c.placa === this.placa) : this.comprobantes
@@ -241,6 +246,7 @@ export default {
       return this.delCamion.indexOf(comprobante) + 1
     },
     claseFila (c) {
+      if (c.estado === 'ANULADO') return 'fila-anulado'
       if (c.estado === 'RECHAZADO') return 'fila-rechazado'
       if (c.estado === 'NO ENTREGADO') return 'fila-no-entregado'
       if (c.estado === 'PENDIENTE') return ''
@@ -383,6 +389,8 @@ export default {
 .fila-entregado { background: #f1f8e9; }
 .fila-no-entregado { background: #fff8e1; }
 .fila-rechazado { background: #ffebee; }
+.fila-anulado { background: #ffcdd2; }
+.fila-anulado .q-item__label:first-child { text-decoration: line-through; }
 .tabla-detalle { border-collapse: collapse; font-size: 11.5px; width: 100%; }
 .tabla-detalle td { padding: 1px 6px; }
 </style>

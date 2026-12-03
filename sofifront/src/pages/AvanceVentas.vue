@@ -9,12 +9,17 @@
       <div class="col-6 col-sm-2">
         <q-input v-model="mes" type="month" label="Mes" dense outlined @update:model-value="cargar"/>
       </div>
-      <div v-if="!mio" class="col-6 col-sm-3">
-        <q-select v-model="alcance" :options="opcionesAlcance" label="Vendedor" dense outlined emit-value map-options/>
+      <!-- Ninguno: general; uno: ese vendedor; varios: todos ellos juntos. -->
+      <div v-if="!mio" class="col-12 col-sm-4">
+        <q-select v-model="seleccion" :options="opcionesVendedor" label="Vendedores" dense outlined emit-value map-options
+                  multiple use-chips clearable options-dense :placeholder="seleccion.length ? '' : 'General (todos)'"
+                  :loading="cargando" @clear="seleccion = []"/>
       </div>
       <div v-if="!mio" class="col-auto">
-        <q-btn dense no-caps color="primary" icon="save" label="Guardar objetivos" :disable="!cambios"
-               :loading="guardando" @click="guardar"/>
+        <q-btn dense no-caps color="primary" icon="save" label="Guardar objetivos" :disable="!cambios || alcance === 's'"
+               :loading="guardando" @click="guardar">
+          <q-tooltip v-if="alcance === 's'">Con varios vendedores el objetivo es la suma de los de cada uno: elija uno para cargarlo</q-tooltip>
+        </q-btn>
       </div>
       <div class="col-auto">
         <q-btn dense no-caps color="green-8" icon="file_download" label="Excel" :loading="exportando" @click="excel"/>
@@ -41,6 +46,7 @@
     <div class="row q-col-gutter-xs">
       <!-- Formato -->
       <div class="col-12 col-md-7">
+        <div v-if="!mio" class="text-caption text-weight-bold text-primary q-mb-xs">{{ textoAlcance }}</div>
         <q-markup-table flat bordered dense separator="cell" class="formato">
           <thead>
           <tr>
@@ -57,7 +63,7 @@
             <td class="text-left nombre">{{ f.nombre }}</td>
             <td class="text-right" :class="f.tipo === 'seccion' ? 'amarillo' : ''">
               <!-- Solo las lineas llevan objetivo; seccion y total son la suma. -->
-              <input v-if="f.tipo === 'linea' && !mio" type="number" min="0" step="0.01" class="entrada-objetivo"
+              <input v-if="f.tipo === 'linea' && !mio && alcance !== 's'" type="number" min="0" step="0.01" class="entrada-objetivo"
                      v-model="edicion[f.id]" :placeholder="f.sugerido ? numero(f.sugerido) : ''"
                      :title="f.sugerido ? 'Sin objetivo general: suma de los vendedores' : ''">
               <template v-else>{{ f.objetivo ? numero(f.objetivo) : '' }}</template>
@@ -91,7 +97,7 @@
           </tr>
           </thead>
           <tbody>
-          <tr v-for="(v, i) in resumenVendedores" :key="v.clave" :class="[mio ? '' : 'cursor-pointer', alcance === v.clave && !mio ? 'bg-blue-1' : '']"
+          <tr v-for="(v, i) in resumenVendedores" :key="v.clave" :class="[mio ? '' : 'cursor-pointer', seleccion.includes(v.clave) && !mio ? 'bg-blue-1' : '']"
               @click="elegirVendedor(v)">
             <td class="text-center">{{ i + 1 }}</td>
             <td class="text-left ellipsis" style="max-width: 150px">{{ $filters.capitalize(v.nombre) }}</td>
@@ -112,6 +118,17 @@
             <td class="text-center">{{ v.cobertura }}</td>
             <td class="text-right text-grey-8">{{ numero(v.bs) }}</td>
           </tr>
+          <tr v-if="!mio && alcance === 's' && totalSeleccion" class="fila-total bg-blue-1">
+            <td></td>
+            <td class="text-left">TOTAL SELECCIÓN ({{ seleccion.length }})</td>
+            <td class="text-right">{{ totalSeleccion.objetivo ? numero(totalSeleccion.objetivo) : '—' }}</td>
+            <td class="text-right">{{ numero(totalSeleccion.vol) }}</td>
+            <td class="text-right" :class="totalSeleccion.avance !== null ? colorAvance(totalSeleccion.avance) : ''">
+              <span v-if="totalSeleccion.avance !== null">{{ (totalSeleccion.avance * 100).toFixed(1) }}%</span>
+            </td>
+            <td class="text-center">{{ totalSeleccion.cobertura }}</td>
+            <td class="text-right">{{ numero(totalSeleccion.bs) }}</td>
+          </tr>
           <tr v-if="mio"></tr>
           <tr v-else-if="resumenVendedores.length" class="fila-total">
             <td></td>
@@ -131,7 +148,7 @@
         </q-markup-table>
         <div class="text-caption text-grey-7 q-mt-xs">
           <template v-if="mio">Tu avance del mes contra el objetivo que te pusieron. </template>
-          <template v-else>Toca un vendedor para ver y cargar su objetivo por línea. </template>
+          <template v-else>Toca vendedores para elegir uno (ver y cargar su objetivo) o varios (su avance juntos). </template>
           Cobertura: clientes distintos que compraron.
         </div>
       </div>
@@ -181,7 +198,11 @@ export default {
   data () {
     return {
       mes: moment().format('YYYY-MM'),
+      // Lo que se ve: 'g' general, la clave de un vendedor o 's' (varios juntos).
       alcance: 'g',
+      // Claves de los vendedores elegidos.
+      seleccion: [],
+      nroCarga: 0,
       datos: null,
       edicion: {},
       original: {},
@@ -209,9 +230,21 @@ export default {
     ritmo () {
       return this.datos ? this.datos.ritmo : null
     },
-    opcionesAlcance () {
-      return [{ label: 'General (todos)', value: 'g' }].concat(
-        this.vendedores.map(v => ({ label: this.$filters.capitalize(v.nombre), value: v.clave })))
+    opcionesVendedor () {
+      return this.vendedores.map(v => ({ label: this.$filters.capitalize(v.nombre), value: v.clave }))
+    },
+    textoAlcance () {
+      if (this.alcance === 's') return 'Avance de ' + this.seleccion.length + ' vendedores juntos'
+      if (this.vendedorActual) return 'Avance de ' + this.$filters.capitalize(this.vendedorActual.nombre)
+      return 'Avance general (todos)'
+    },
+    // Objetivos de la seleccion: la suma de los de cada vendedor (backend).
+    objetivosSeleccion () {
+      return (this.datos && this.datos.seleccion && this.datos.seleccion.objetivos) || {}
+    },
+    totalSeleccion () {
+      if (!this.datos || this.alcance !== 's') return null
+      return this.calcularFilas('s', 0, this.objetivosSeleccion).slice(-1)[0]
     },
     vendedorActual () {
       return this.vendedores.find(v => v.clave === this.alcance) || null
@@ -227,7 +260,7 @@ export default {
     },
     filas () {
       if (!this.datos) return []
-      return this.calcularFilas(this.alcance, this.vendedorId, this.edicion)
+      return this.calcularFilas(this.alcance, this.vendedorId, this.alcance === 's' ? this.objetivosSeleccion : this.edicion)
     },
     resumenVendedores () {
       if (!this.datos) return []
@@ -247,17 +280,28 @@ export default {
     alcance () {
       this.prepararEdicion()
     },
+    // Varios vendedores: el avance junto lo calcula el backend (la cobertura
+    // no se puede sumar, un cliente puede comprarle a dos).
+    seleccion (nueva, vieja) {
+      if (nueva.join() === (vieja || []).join()) return
+      if (nueva.length > 1) this.cargar()
+      else this.alcance = nueva[0] || 'g'
+    },
     // /avanceventas y /avanceventasvendedores usan este mismo componente.
     mio () {
+      this.seleccion = []
       this.alcance = 'g'
       this.datos = null
       this.cargar()
     }
   },
   methods: {
+    // Tocar un vendedor lo agrega o lo saca de la seleccion.
     elegirVendedor (v) {
       if (this.mio) return
-      this.alcance = this.alcance === v.clave ? 'g' : v.clave
+      this.seleccion = this.seleccion.includes(v.clave)
+        ? this.seleccion.filter(c => c !== v.clave)
+        : this.seleccion.concat(v.clave)
     },
     valor (v) {
       const n = parseFloat(v)
@@ -339,17 +383,29 @@ export default {
     aplicar (data) {
       this.datos = data
       // En "Avance de ventas vendedores" el backend manda solo al usuario logueado.
-      if (this.mio) this.alcance = data.vendedores.length ? data.vendedores[0].clave : 'g'
-      else if (this.alcance !== 'g' && !data.vendedores.some(v => v.clave === this.alcance)) this.alcance = 'g'
+      if (this.mio) {
+        this.alcance = data.vendedores.length ? data.vendedores[0].clave : 'g'
+      } else {
+        // Fuera los que no estan en este mes.
+        const validos = this.seleccion.filter(c => data.vendedores.some(v => v.clave === c))
+        if (validos.length !== this.seleccion.length) this.seleccion = validos
+        // Varios: solo si la respuesta trae esa seleccion (si no, la recarga el watch).
+        const junta = validos.length > 1 && (data.seleccion?.claves || []).slice().sort().join() === validos.slice().sort().join()
+        this.alcance = junta ? 's' : (validos.length === 1 ? validos[0] : (validos.length > 1 ? this.alcance : 'g'))
+      }
       this.prepararEdicion()
     },
     cargar () {
       if (!this.mes) return
       this.cargando = true
-      this.$api.get(this.mio ? 'mi-avance-ventas' : 'avance-ventas', { params: { mes: this.mes } })
-        .then(res => this.aplicar(res.data))
-        .catch(err => this.error(err, 'No se pudo cargar el avance'))
-        .finally(() => { this.cargando = false })
+      const params = { mes: this.mes }
+      if (!this.mio && this.seleccion.length > 1) params.vendedores = this.seleccion
+      // Eligiendo rapido salen varias cargas: solo vale la ultima.
+      const pedido = ++this.nroCarga
+      this.$api.get(this.mio ? 'mi-avance-ventas' : 'avance-ventas', { params })
+        .then(res => { if (pedido === this.nroCarga) this.aplicar(res.data) })
+        .catch(err => { if (pedido === this.nroCarga) this.error(err, 'No se pudo cargar el avance') })
+        .finally(() => { if (pedido === this.nroCarga) this.cargando = false })
     },
     guardar () {
       if (this.alcance !== 'g' && !this.vendedorId) {
@@ -370,11 +426,14 @@ export default {
       this.exportando = true
       try {
         const ruta = this.mio ? 'mi-avance-ventas/excel' : 'avance-ventas/excel'
-        const { data } = await this.$api.get(ruta, { params: { mes: this.mes }, responseType: 'blob' })
+        // El Excel sale con los vendedores elegidos (ninguno: todos).
+        const params = { mes: this.mes }
+        if (!this.mio && this.seleccion.length) params.vendedores = this.seleccion
+        const { data } = await this.$api.get(ruta, { params, responseType: 'blob' })
         const url = URL.createObjectURL(data)
         const a = document.createElement('a')
         a.href = url
-        a.download = 'avance_ventas_' + this.mes + '.xlsx'
+        a.download = 'avance_ventas_' + this.mes + (params.vendedores ? '_seleccion' : '') + '.xlsx'
         a.click()
         URL.revokeObjectURL(url)
       } catch (err) {

@@ -121,6 +121,26 @@ class ClienteController extends Controller{
         return $misClientes;
     }
 
+    /**
+     * Visita: el vendedor completa la empresa del cliente antes de hacer el
+     * pedido (sin empresa no puede seguir). Solo toca ese campo: el update
+     * completo pide todos los datos del cliente.
+     */
+    public function guardarEmpresa(Request $request, $cliente)
+    {
+        $datos = $request->validate([
+            'Empresa' => 'required|string|max:150',
+        ]);
+        // Siempre en mayusculas, como el resto de tbclientes.
+        $empresa = mb_strtoupper(trim(preg_replace('/\s+/', ' ', $datos['Empresa'])), 'UTF-8');
+        abort_if($empresa === '', 422, 'Escriba la empresa del cliente');
+        abort_unless(DB::table('tbclientes')->where('Cod_Aut', $cliente)->exists(), 404, 'Cliente no encontrado');
+
+        DB::table('tbclientes')->where('Cod_Aut', $cliente)->update(['Empresa' => $empresa]);
+
+        return ['Cod_Aut' => (int) $cliente, 'Empresa' => $empresa];
+    }
+
     // Visita: lo que mas compro el cliente en los ultimos 3 meses segun lo
     // facturado (facturas.cliente_id es el Cod_Aut), con la moda de cantidad.
     public function masPedidos($cliente)
@@ -190,8 +210,15 @@ class ClienteController extends Controller{
                 }
             }
             $conteo = [];
+            $ventasPorProducto = [];
             foreach ($porVenta as $l) {
                 $unidad = $l->caja ?: $l->unidad;
+                $ventasPorProducto[$l->cod_prod][] = [
+                    'cantidad' => round((float) $l->cantidad, 2),
+                    'unidad' => $unidad,
+                    'caja' => $l->caja,
+                    'fecha' => (string) $l->fecha,
+                ];
                 $clave = round((float) $l->cantidad, 2) . '|' . $unidad;
                 $c = &$conteo[$l->cod_prod][$clave];
                 $c['n'] = ($c['n'] ?? 0) + 1;
@@ -207,7 +234,14 @@ class ClienteController extends Controller{
                 uasort($grupos, function ($a, $b) {
                     return [$b['n'], $b['fecha']] <=> [$a['n'], $a['fecha']];
                 });
-                $modas[$cod] = reset($grupos);
+                $moda = reset($grupos);
+                $moda['tipo'] = 'moda';
+                // Sin moda (ninguna cantidad se repite): se sugiere la mediana
+                // de las cantidades en la unidad que mas usa.
+                if ($moda['n'] <= 1) {
+                    $moda = $this->medianaVentas($ventasPorProducto[$cod]) ?: $moda;
+                }
+                $modas[$cod] = $moda;
             }
         }
 
@@ -227,9 +261,46 @@ class ClienteController extends Controller{
                     'moda_caja' => $moda['caja'],
                     // En cuantas ventas compro exactamente esa cantidad.
                     'moda_veces' => $moda['n'],
+                    // 'moda' o 'mediana' (cuando ninguna cantidad se repite).
+                    'sugerencia' => $moda['tipo'] ?? 'moda',
                     'ultima' => $f->ultima ? substr($f->ultima, 0, 10) : null,
                 ];
             }, $filas),
+        ];
+    }
+
+    /**
+     * Mediana de las cantidades de un producto, solo de las ventas en la unidad
+     * que mas uso (empate: la de la compra mas reciente), para no mezclar
+     * KG con U. Con cantidad par de ventas, el promedio de las dos del medio.
+     */
+    private function medianaVentas(array $ventas)
+    {
+        if (!$ventas) return null;
+        $porUnidad = [];
+        foreach ($ventas as $v) {
+            $u = &$porUnidad[$v['unidad']];
+            $u['n'] = ($u['n'] ?? 0) + 1;
+            $u['fecha'] = max($u['fecha'] ?? '', $v['fecha']);
+            $u['caja'] = $v['caja'];
+            $u['cantidades'][] = $v['cantidad'];
+            unset($u);
+        }
+        uasort($porUnidad, function ($a, $b) {
+            return [$b['n'], $b['fecha']] <=> [$a['n'], $a['fecha']];
+        });
+        $unidad = array_key_first($porUnidad);
+        $grupo = $porUnidad[$unidad];
+        $c = $grupo['cantidades'];
+        sort($c);
+        $m = intdiv(count($c), 2);
+        $mediana = count($c) % 2 ? $c[$m] : ($c[$m - 1] + $c[$m]) / 2;
+        return [
+            'cantidad' => round($mediana, 2),
+            'unidad' => $unidad,
+            'caja' => $grupo['caja'],
+            'n' => $grupo['n'],
+            'tipo' => 'mediana',
         ];
     }
 
@@ -618,6 +689,12 @@ class ClienteController extends Controller{
             ['ESPORÁDICO', [
                 ['Cliente esporádico', 11, 'c', '', $esporadico],
             ]],
+            // Quien y cuando lo dio de alta: solo lo tienen los creados desde
+            // este sistema (los del anterior quedan en blanco).
+            ['ALTA', [
+                ['Fecha creación', 16, 'c', '', function ($c) { return $c->creado_en ? date('d/m/Y H:i', strtotime($c->creado_en)) : ''; }],
+                ['Creado por', 24, '', '', function ($c) use ($t) { return $t($c->creado_por_nombre); }],
+            ]],
         ];
         $planas = [];
         foreach ($columnas as $grupo) {
@@ -670,7 +747,7 @@ class ClienteController extends Controller{
         // Encabezado en dos filas: grupos y columnas
         $grp = 6;
         $cab = 7;
-        $colores = ['1F4E78', '385723', '7F6000', '2E75B6', 'C55A11', '595959', '7030A0', 'BF8F00'];
+        $colores = ['1F4E78', '385723', '7F6000', '2E75B6', 'C55A11', '595959', '7030A0', 'BF8F00', 'C00000'];
         $inicio = 1;
         foreach ($columnas as $i => $grupo) {
             $desde = Coordinate::stringFromColumnIndex($inicio);
@@ -1056,6 +1133,10 @@ class ClienteController extends Controller{
             if (!$nuevo && !$request->has($campo)) continue;
             $datos[$campo] = trim((string) $request->input($campo, ''));
         }
+        // La empresa siempre en mayusculas (igual que desde la visita).
+        if (isset($datos['Empresa'])) {
+            $datos['Empresa'] = mb_strtoupper(preg_replace('/\s+/', ' ', $datos['Empresa']), 'UTF-8');
+        }
         foreach ($this->camposNumero as $campo) {
             if (!$nuevo && !$request->has($campo)) continue;
             $valor = $request->input($campo);
@@ -1134,6 +1215,7 @@ class ClienteController extends Controller{
         $request->validate([
             'Id' => 'required|string|max:15',
             'Nombres' => 'required|string|max:70',
+            'Empresa' => 'required|string|max:150',
             'Telf' => ['required', 'string', 'max:100', 'regex:/\d{7,}/'],
             'Correcli' => 'nullable|email|max:50',
             'Direccion' => 'required|string|max:100',

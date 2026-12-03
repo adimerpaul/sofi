@@ -73,14 +73,17 @@ class EntregaFacturaController extends Controller
         $fecha = $datos['fecha'] ?? date('Y-m-d');
         $ci = trim((string) $request->user()->ci);
 
-        $comprobantes = $ci === '' ? collect() : $this->comprobantes($fecha, null, $ci);
+        // Al vendedor tambien le salen sus anuladas, para que sepa que no van;
+        // pero no cuentan en el avance ni en la plata.
+        $comprobantes = $ci === '' ? collect() : $this->comprobantes($fecha, null, $ci, true);
+        $vigentes = $comprobantes->where('estado', '<>', 'ANULADO');
 
         return [
             'fecha' => $fecha,
             'jornada' => CargaCamion::textoJornada($fecha),
-            'totales' => $this->resumir($comprobantes),
+            'totales' => $this->resumir($vigentes) + ['anulados' => $comprobantes->count() - $vigentes->count()],
             'camiones' => $comprobantes->groupBy('placa')->map(function ($delCamion, $placa) {
-                return ['placa' => $placa] + $this->resumir($delCamion);
+                return ['placa' => $placa] + $this->resumir($delCamion->where('estado', '<>', 'ANULADO'));
             })->sortBy('placa')->values(),
             'comprobantes' => $comprobantes->values(),
         ];
@@ -114,14 +117,17 @@ class EntregaFacturaController extends Controller
 
     /**
      * Los comprobantes de la jornada que salieron en algun camion; con
-     * $vendedorCi, solo los de ese vendedor.
+     * $vendedorCi, solo los de ese vendedor. Con $conAnulados entran tambien
+     * los anulados, con estado ANULADO.
      */
-    private function comprobantes($fecha, $tipo, $vendedorCi = null)
+    private function comprobantes($fecha, $tipo, $vendedorCi = null, $conAnulados = false)
     {
         $facturas = DB::table('facturas as f')
             ->leftJoin('tbclientes as c', 'c.Cod_Aut', '=', 'f.cliente_id')
             ->whereNull('f.deleted_at')
-            ->where('f.estado', '<>', 'ANULADO')
+            ->when(!$conAnulados, function ($q) {
+                $q->where('f.estado', '<>', 'ANULADO');
+            })
             ->tap(function ($consulta) use ($fecha) {
                 CargaCamion::enJornada($consulta, $fecha);
             })
@@ -136,6 +142,7 @@ class EntregaFacturaController extends Controller
             ->get([
                 'f.id', 'f.tipo_comprobante', 'f.nro_factura', 'f.pedido_nro', 'f.pedido_tipo',
                 'f.cliente_id', 'f.total', 'f.tipo_pago', 'f.fecha', 'f.hora',
+                'f.estado as estado_factura', 'f.motivo_anulacion',
                 DB::raw("TRIM(COALESCE(f.placa, '')) as placa_directa"),
                 DB::raw("TRIM(COALESCE(f.nombre, '')) as nombre"),
                 DB::raw("TRIM(COALESCE(f.nit, '')) as nit"),
@@ -199,7 +206,9 @@ class EntregaFacturaController extends Controller
             $hex = preg_match('/#[0-9a-f]{6}/i', $estilo, $m) ? strtoupper($m[0]) : null;
 
             $entrega = $entregas->get($f->id);
-            $estado = $entrega ? (trim((string) $entrega->estado) ?: 'PENDIENTE') : 'PENDIENTE';
+            $anulado = $f->estado_factura === 'ANULADO';
+            $estado = $anulado ? 'ANULADO'
+                : ($entrega ? (trim((string) $entrega->estado) ?: 'PENDIENTE') : 'PENDIENTE');
             $cobrada = in_array($estado, ['ENTREGADO', 'RETORNO PARCIAL'], true);
             $carga = $cargas->get($f->id);
             $credito = in_array(mb_strtoupper(trim((string) $f->tipo_pago), 'UTF-8'), ['CRÉDITO', 'CREDITO'], true);
@@ -231,7 +240,10 @@ class EntregaFacturaController extends Controller
                 'cobrable' => $entrega && $cobrada ? round((float) $entrega->monto, 2) : $total,
                 'efectivo' => $cobrada ? round((float) $entrega->monto_efectivo, 2) : 0.0,
                 'qr' => $cobrada ? round((float) $entrega->monto_qr, 2) : 0.0,
-                'observacion' => trim((string) ($entrega->observacion ?? '')) ?: null,
+                // En los anulados la nota es el motivo de la anulacion.
+                'observacion' => $anulado
+                    ? (trim((string) $f->motivo_anulacion) ?: null)
+                    : (trim((string) ($entrega->observacion ?? '')) ?: null),
                 'entrega_hora' => $entrega ? substr((string) $entrega->hora, 0, 5) : null,
                 'caminero' => $entrega ? trim((string) $entrega->despachador) : null,
                 'carga' => $carga ? ($carga->observado ? 'OBSERVADA' : ($carga->verificado ? 'VERIFICADA' : 'PENDIENTE')) : 'PENDIENTE',

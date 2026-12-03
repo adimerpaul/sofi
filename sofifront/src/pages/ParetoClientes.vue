@@ -2,7 +2,8 @@
   <q-page class="q-pa-sm">
     <div class="text-h6 text-weight-bold">Pareto de clientes</div>
     <div class="text-caption text-grey-7 q-mb-sm">
-      Busca un producto y mira qué clientes tuyos lo compraron más (según lo facturado) y cuándo fue la última vez.
+      Mira qué clientes tuyos compraron más (según lo facturado) y cuándo fue la última vez. Por defecto entra todo;
+      filtra por tipo (pollo, res, embutido…), grupo o producto.
       Toca un cliente para ver sus compras.
     </div>
 
@@ -28,7 +29,19 @@
           </template>
         </q-select>
       </div>
-      <!-- El grupo solo ya arma el pareto; elegido un producto, manda el producto. -->
+      <!-- Tipo de producto: sin ninguno elegido entra todo. -->
+      <div class="col-12">
+        <q-chip clickable dense :outline="codTipos.length > 0" color="primary" text-color="white"
+                :icon="codTipos.length ? undefined : 'done_all'" @click="todosTipos">
+          Todos
+        </q-chip>
+        <q-chip v-for="t in tipos" :key="t.id" clickable dense :color="t.color || 'primary'" text-color="white"
+                :outline="!codTipos.includes(t.id)" :icon="codTipos.includes(t.id) ? 'check' : undefined"
+                @click="alternarTipo(t.id)">
+          {{ t.nombre }}<span class="q-ml-xs text-caption">({{ t.clientes }})</span>
+        </q-chip>
+      </div>
+      <!-- Sin nada elegido, todo; el grupo acota; elegido un producto, manda el producto. -->
       <div class="col-12 col-md-6">
         <q-select v-model="grupos" :options="opcionesGrupo" option-value="cod_grup" option-label="grupo"
                   multiple use-chips use-input input-debounce="0" dense outlined clearable
@@ -85,12 +98,6 @@
                     ]"/>
     </div>
 
-    <div v-if="!hayFiltro" class="text-center text-grey-6 q-pa-xl">
-      <q-icon name="manage_search" size="64px"/>
-      <div class="q-mt-sm">Elige un grupo o un producto para ver a quién se lo vendiste</div>
-    </div>
-
-    <template v-else>
       <div class="row q-col-gutter-sm q-mt-xs">
         <div class="col-4">
           <q-card flat bordered class="tarjeta">
@@ -159,7 +166,6 @@
           </q-item-section>
         </q-item>
       </q-list>
-    </template>
 
     <!-- Lo facturado al cliente con los mismos filtros, el comprobante mas reciente arriba. -->
     <q-dialog v-model="detalle.abierto" :maximized="$q.screen.lt.sm">
@@ -271,6 +277,9 @@ export default {
       vendedores: [],
       opcionesVendedor: [],
       cargandoVendedores: false,
+      // Tipos de producto elegidos (ids); vacio = todos.
+      tipos: [],
+      tiposElegidos: [],
       grupos: [],
       todosGrupos: [],
       opcionesGrupo: [],
@@ -285,13 +294,17 @@ export default {
       orden: 'mas',
       buscar: '',
       cargando: false,
+      consultaId: 0,
       // Por defecto solo las compras con el producto, completas y con lo filtrado resaltado.
       detalle: { abierto: false, cargando: false, todo: false, cliente: {}, comprobantes: [] },
       datos: { filas: [], totales: { clientes: 0, clase_a: 0, peso: 0, cantidad: 0 } }
     }
   },
   created () {
+    this.cargarTipos()
     this.cargarGrupos()
+    // Con paretoclientestodos, cambioVendedor/cargarVendedores ya consulta cuando llega el permiso.
+    if (!this.puedeElegirVendedor) this.consultar()
   },
   watch: {
     // Los permisos llegan de /me despues de crear la pagina (al recargar):
@@ -302,12 +315,16 @@ export default {
         if (!puede || this.vendedores.length || this.cargandoVendedores) return
         this.vendedor = String(this.$store.getters['login/user']?.ci || '').trim()
         this.cargarVendedores()
+        this.consultar()
       }
     }
   },
   computed: {
     puedeElegirVendedor () {
       return this.$store.getters['login/can']('paretoclientestodos')
+    },
+    codTipos () {
+      return this.tiposElegidos
     },
     // clearable deja los select en null.
     codGrupos () {
@@ -316,16 +333,23 @@ export default {
     codProductos () {
       return (this.productos || []).map(p => p.cod_prod)
     },
-    hayFiltro () {
-      return this.codGrupos.length > 0 || this.codProductos.length > 0
-    },
     conProducto () {
       return this.detalle.comprobantes.filter(c => c.coincide).length
     },
     // Lo que se esta mirando, para el encabezado del detalle.
     filtroTexto () {
       if (this.codProductos.length) return this.productos.map(p => p.producto).join(', ')
-      return 'Grupo ' + (this.grupos || []).map(g => g.grupo).join(', ')
+      const partes = []
+      if (this.codTipos.length) {
+        partes.push(this.tipos.filter(t => this.codTipos.includes(t.id)).map(t => t.nombre).join(', '))
+      }
+      if (this.codGrupos.length) partes.push('Grupo ' + this.grupos.map(g => g.grupo).join(', '))
+      return partes.length ? partes.join(' · ') : 'Todos los productos'
+    },
+    // Lo que va en cada consulta: productos, grupos y tipos elegidos, y fechas/preventista.
+    paramsFiltro () {
+      return Object.assign(
+        { productos: this.codProductos, grupos: this.codGrupos, tipos: this.codTipos }, this.paramsFechas())
     },
     visibles () {
       const texto = (this.buscar || '').toLowerCase()
@@ -376,13 +400,45 @@ export default {
       this.grupos = []
       this.productos = []
       this.opciones = []
+      this.cargarTipos()
       this.cargarGrupos()
       this.consultar()
     },
-    cargarGrupos () {
+    cargarTipos () {
+      this.$api.get('pareto-clientes/tipos', { params: this.paramsFechas() })
+        .then(res => { this.tipos = res.data })
+        .catch(() => { this.tipos = [] })
+    },
+    todosTipos () {
+      if (!this.tiposElegidos.length) return
+      this.tiposElegidos = []
+      this.cambioTipos()
+    },
+    alternarTipo (id) {
+      this.tiposElegidos = this.tiposElegidos.includes(id)
+        ? this.tiposElegidos.filter(t => t !== id)
+        : [...this.tiposElegidos, id]
+      this.cambioTipos()
+    },
+    // Otro tipo: los grupos y productos se vuelven a cargar de esos tipos.
+    cambioTipos () {
+      this.opciones = []
+      this.productos = []
+      this.cargarGrupos(true)
+      this.consultar()
+    },
+    // depurar: quita de lo elegido los grupos que ya no estan en la lista.
+    cargarGrupos (depurar) {
       this.cargandoGrupos = true
-      this.$api.get('pareto-clientes/grupos', { params: this.paramsFechas() })
-        .then(res => { this.todosGrupos = res.data })
+      this.$api.get('pareto-clientes/grupos', { params: Object.assign({ tipos: this.codTipos }, this.paramsFechas()) })
+        .then(res => {
+          this.todosGrupos = res.data
+          if (depurar && this.codGrupos.length) {
+            const antes = this.codGrupos.length
+            this.grupos = this.grupos.filter(g => res.data.some(n => n.cod_grup === g.cod_grup))
+            if (this.grupos.length !== antes) this.consultar()
+          }
+        })
         .catch(() => { this.todosGrupos = [] })
         .finally(() => { this.cargandoGrupos = false })
     },
@@ -402,7 +458,7 @@ export default {
     },
     buscarProductos (texto, actualizar) {
       this.buscando = true
-      const params = Object.assign({ buscar: texto || '', grupos: this.codGrupos }, this.paramsFechas())
+      const params = Object.assign({ buscar: texto || '', grupos: this.codGrupos, tipos: this.codTipos }, this.paramsFechas())
       this.$api.get('pareto-clientes/productos', { params })
         .then(res => actualizar(() => { this.opciones = res.data }))
         .catch(() => actualizar(() => { this.opciones = [] }))
@@ -411,23 +467,22 @@ export default {
     cambioFechas () {
       this.opciones = []
       if (this.puedeElegirVendedor) this.cargarVendedores()
+      this.cargarTipos()
       this.cargarGrupos()
       this.consultar()
     },
     consultar () {
-      if (!this.hayFiltro) {
-        this.datos = { filas: [], totales: { clientes: 0, clase_a: 0, peso: 0, cantidad: 0 } }
-        return
-      }
       this.cargando = true
-      const params = Object.assign(
-        { productos: this.codProductos, grupos: this.codGrupos, medida: this.medida }, this.paramsFechas())
+      // Si se cambia el filtro antes de que llegue una respuesta vieja, la vieja se descarta.
+      const id = ++this.consultaId
+      const params = Object.assign({ medida: this.medida }, this.paramsFiltro)
       this.$api.get('pareto-clientes', { params }).then(res => {
-        this.datos = res.data
+        if (id === this.consultaId) this.datos = res.data
       }).catch(err => {
+        if (id !== this.consultaId) return
         this.$q.notify({ type: 'negative', message: err.response?.data?.message || 'No se pudo cargar el pareto' })
       }).finally(() => {
-        this.cargando = false
+        if (id === this.consultaId) this.cargando = false
       })
     },
     verDetalle (cliente) {
@@ -439,8 +494,7 @@ export default {
       const d = this.detalle
       d.comprobantes = []
       d.cargando = true
-      const params = Object.assign(
-        { productos: this.codProductos, grupos: this.codGrupos, todo: d.todo ? 1 : 0 }, this.paramsFechas())
+      const params = Object.assign({ todo: d.todo ? 1 : 0 }, this.paramsFiltro)
       this.$api.get('pareto-clientes/' + d.cliente.cliente_id + '/detalle', { params }).then(res => {
         d.comprobantes = res.data.comprobantes
       }).catch(err => {

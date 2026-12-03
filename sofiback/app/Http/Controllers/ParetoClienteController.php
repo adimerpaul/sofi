@@ -52,10 +52,26 @@ class ParetoClienteController extends Controller
             });
     }
 
-    /** Los grupos de producto (tbgrupos) que el preventista ya vendio. */
+    /** Los tipos de producto (POLLO, RES, EMBUTIDO...) con cuantos clientes los compraron en el rango. */
+    public function tipos(Request $request)
+    {
+        $clientes = $this->lineas($request)
+            ->groupBy('pr.tipo_producto_id')
+            ->get([DB::raw('pr.tipo_producto_id as tipo'), DB::raw('COUNT(DISTINCT f.cliente_id) as clientes')])
+            ->pluck('clientes', 'tipo');
+
+        return DB::table('tipos_producto')->orderBy('orden')->orderBy('nombre')
+            ->get(['id', 'nombre', 'color'])
+            ->map(function ($t) use ($clientes) {
+                $t->clientes = (int) ($clientes[$t->id] ?? 0);
+                return $t;
+            });
+    }
+
+    /** Los grupos de producto (tbgrupos) que el preventista ya vendio (si viene tipos[], solo de esos tipos). */
     public function grupos(Request $request)
     {
-        return $this->lineas($request)
+        return $this->conTipos($this->lineas($request), $request)
             ->whereNotNull('g.Cod_grup')
             ->groupBy(DB::raw('TRIM(g.Cod_grup)'))
             ->orderByRaw('MAX(TRIM(g.Descripcion))')
@@ -71,7 +87,7 @@ class ParetoClienteController extends Controller
     {
         $buscar = trim((string) $request->query('buscar', ''));
 
-        return $this->conGrupos($this->lineas($request), $request)
+        return $this->conGrupos($this->conTipos($this->lineas($request), $request), $request)
             ->when($buscar !== '', function ($q) use ($buscar) {
                 $q->where(function ($w) use ($buscar) {
                     $w->where('d.nombre', 'like', '%' . $buscar . '%')
@@ -94,8 +110,9 @@ class ParetoClienteController extends Controller
      * porcentaje, el acumulado y la clase (A hasta el 80%, B hasta el 95%,
      * C el resto).
      *
-     * Con productos elegidos entran solo esos (el grupo solo acota el
-     * buscador); sin productos, todo lo de los grupos elegidos.
+     * Con productos elegidos entran solo esos (el grupo y el tipo solo
+     * acotan el buscador); sin productos, todo lo de los grupos y tipos
+     * elegidos; sin nada elegido, todo lo vendido.
      */
     public function index(Request $request)
     {
@@ -200,10 +217,12 @@ class ParetoClienteController extends Controller
         $todo = $request->boolean('todo');
         $productos = array_values(array_filter(array_map('trim', (array) $request->query('productos', [])), 'strlen'));
         $grupos = array_values(array_filter(array_map('trim', (array) $request->query('grupos', [])), 'strlen'));
-        $coincide = function ($l) use ($productos, $grupos) {
-            return $productos
-                ? in_array($l->cod_prod, $productos, true)
-                : in_array(trim((string) $l->cod_grup), $grupos, true);
+        $tipos = $this->tiposElegidos($request);
+        $coincide = function ($l) use ($productos, $grupos, $tipos) {
+            if ($productos) return in_array($l->cod_prod, $productos, true);
+            if ($grupos && !in_array(trim((string) $l->cod_grup), $grupos, true)) return false;
+            if ($tipos && !in_array((int) $l->tipo_producto_id, $tipos, true)) return false;
+            return true;
         };
 
         $lineas = $this->lineas($request)
@@ -216,7 +235,7 @@ class ParetoClienteController extends Controller
                 'f.nro_factura', 'f.tipo_pago', 'f.total', 'f.placa',
                 DB::raw('TRIM(d.cod_prod) as cod_prod'), DB::raw('TRIM(d.nombre) as producto'),
                 'd.cantidad', 'd.peso', 'd.unidad', 'd.precio', 'd.subtotal', 'pr.CantPren',
-                DB::raw('TRIM(g.Cod_grup) as cod_grup'),
+                DB::raw('TRIM(g.Cod_grup) as cod_grup'), 'pr.tipo_producto_id',
             ]);
 
         $comprobantes = [];
@@ -265,10 +284,12 @@ class ParetoClienteController extends Controller
     private function validar(Request $request)
     {
         return $request->validate([
-            'productos'   => 'required_without:grupos|array',
+            'productos'   => 'nullable|array',
             'productos.*' => 'string|max:30',
-            'grupos'      => 'required_without:productos|array',
+            'grupos'      => 'nullable|array',
             'grupos.*'    => 'string|max:30',
+            'tipos'       => 'nullable|array',
+            'tipos.*'     => 'integer',
             'medida'      => 'nullable|in:peso,cantidad',
             'desde'       => 'nullable|date_format:Y-m-d',
             'hasta'       => 'nullable|date_format:Y-m-d',
@@ -276,14 +297,30 @@ class ParetoClienteController extends Controller
         ]);
     }
 
-    /** Las lineas de los productos elegidos o, sin productos, de los grupos elegidos. */
+    /** Las lineas de los productos elegidos o, sin productos, de los grupos y tipos elegidos (sin nada, todas). */
     private function filtradas(Request $request)
     {
         $productos = array_values(array_filter(array_map('trim', (array) $request->query('productos', [])), 'strlen'));
 
         return $productos
             ? $this->lineas($request)->whereIn(DB::raw('TRIM(d.cod_prod)'), $productos)
-            : $this->conGrupos($this->lineas($request), $request);
+            : $this->conGrupos($this->conTipos($this->lineas($request), $request), $request);
+    }
+
+    /** Los ids de ?tipos[] (tipos_producto). */
+    private function tiposElegidos(Request $request)
+    {
+        return array_values(array_unique(array_map('intval', array_filter((array) $request->query('tipos', []), 'is_numeric'))));
+    }
+
+    /** Deja solo los tipos de producto de ?tipos[] (sin filtro si no viene ninguno). */
+    private function conTipos($consulta, Request $request)
+    {
+        $tipos = $this->tiposElegidos($request);
+
+        return $consulta->when($tipos, function ($q) use ($tipos) {
+            $q->whereIn('pr.tipo_producto_id', $tipos);
+        });
     }
 
     /** Deja solo los grupos de ?grupos[] (sin filtro si no viene ninguno). */

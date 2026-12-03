@@ -56,8 +56,15 @@
             </div>
 
             <!-- Nombre -->
-            <q-input v-else-if="pasoId === 'nombre'" ref="foco" v-model="f.Nombres" outlined label="Nombre o razón social"
-                     maxlength="70" counter class="alta-input" input-class="text-uppercase" @keyup.enter="siguiente"/>
+            <div v-else-if="pasoId === 'nombre'" class="column q-gutter-md">
+              <q-input ref="foco" v-model="f.Nombres" outlined label="Nombre o razón social *"
+                       maxlength="70" counter class="alta-input" input-class="text-uppercase" @keyup.enter="siguiente"/>
+              <q-input :model-value="f.Empresa" @update:model-value="v => f.Empresa = String(v || '').toUpperCase()"
+                       outlined label="Nombre de la empresa *" maxlength="150" counter class="alta-input"
+                       @keyup.enter="siguiente">
+                <template #prepend><q-icon name="business"/></template>
+              </q-input>
+            </div>
 
             <!-- Contacto -->
             <div v-else-if="pasoId === 'contacto'" class="column q-gutter-md">
@@ -157,7 +164,7 @@
             <!-- Resumen -->
             <div v-else-if="pasoId === 'resumen'">
               <q-list separator class="alta-resumen">
-                <q-item v-for="r in resumen" :key="r.paso" clickable @click="irA(r.paso)">
+                <q-item v-for="r in resumen" :key="r.label" clickable @click="irA(r.paso)">
                   <q-item-section avatar><q-icon :name="pasos[r.paso].icono" color="primary"/></q-item-section>
                   <q-item-section>
                     <q-item-label caption>{{ r.label }}</q-item-label>
@@ -228,7 +235,7 @@ const DIAS = [
 // Las mismas preguntas del formulario de JotForm que reemplaza esta pantalla.
 const PASOS = [
   {id: 'ci', titulo: 'Documento', icono: 'badge', pregunta: 'Carnet o NIT del cliente'},
-  {id: 'nombre', titulo: 'Nombre', icono: 'storefront', pregunta: 'Nombre y razón social del cliente'},
+  {id: 'nombre', titulo: 'Nombre', icono: 'storefront', pregunta: 'Nombre del cliente y de su empresa'},
   {id: 'contacto', titulo: 'Contacto', icono: 'smartphone', pregunta: 'Celular y correo'},
   {id: 'direccion', titulo: 'Dirección', icono: 'signpost', pregunta: 'Dirección', ayuda: 'Ej. Calle Santa Cruz entre 6 de Octubre y Potosí'},
   {id: 'canal', titulo: 'Canal', icono: 'category', pregunta: 'Supra canal y canal'},
@@ -241,7 +248,7 @@ const PASOS = [
 ]
 
 const formularioVacio = () => ({
-  Id: '', complto: '', Nombres: '', Telf: '', Correcli: '', Direccion: '',
+  Id: '', complto: '', Nombres: '', Empresa: '', Telf: '', Correcli: '', Direccion: '',
   SupraCanal: '', Canal: '', subcanal: '', zona: '', Latitud: '', longitud: '',
   lu: false, Ma: false, Mi: false, Ju: false, Vi: false, Sa: false, do: false
 })
@@ -292,6 +299,7 @@ export default {
       return [
         {paso: i('ci'), label: 'CI / NIT', valor: this.f.Id + (this.f.complto ? '-' + this.f.complto : '')},
         {paso: i('nombre'), label: 'Nombre', valor: this.f.Nombres.toUpperCase()},
+        {paso: i('nombre'), label: 'Empresa', valor: this.f.Empresa},
         {paso: i('contacto'), label: 'Celular / correo', valor: this.f.Telf + (this.f.Correcli ? ' · ' + this.f.Correcli : '')},
         {paso: i('direccion'), label: 'Dirección', valor: this.f.Direccion.toUpperCase()},
         {paso: i('canal'), label: 'Canal', valor: this.f.Canal ? this.f.SupraCanal + ' - ' + this.f.Canal : ''},
@@ -364,7 +372,9 @@ export default {
       const f = this.f
       switch (id) {
         case 'ci': return String(f.Id).trim().length >= 4 ? '' : 'Escriba el carnet o NIT'
-        case 'nombre': return String(f.Nombres).trim().length >= 3 ? '' : 'Escriba el nombre del cliente'
+        case 'nombre':
+          if (String(f.Nombres).trim().length < 3) return 'Escriba el nombre del cliente'
+          return String(f.Empresa || '').trim() ? '' : 'Escriba el nombre de la empresa'
         case 'contacto':
           if (String(f.Telf).replace(/\D/g, '').length < 7) return 'El celular debe tener al menos 7 dígitos'
           if (f.Correcli && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.Correcli)) return 'El correo no es válido'

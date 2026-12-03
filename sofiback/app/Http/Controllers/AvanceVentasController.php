@@ -94,9 +94,13 @@ class AvanceVentasController extends Controller
         return $datos;
     }
 
+    /**
+     * Con vendedores[] (sus claves, 2 o mas) manda tambien el avance de esa
+     * seleccion junta: resultados 's' y seleccion.objetivos.
+     */
     public function index(Request $request)
     {
-        return $this->datos($this->mes($request));
+        return $this->datos($this->mes($request), $this->seleccion($request));
     }
 
     /** Guarda los objetivos de un mes para el general (vendedor_id 0) o un vendedor. */
@@ -184,18 +188,38 @@ class AvanceVentasController extends Controller
         return ['ok' => true];
     }
 
+    /**
+     * Sin vendedores elegidos: General, Vendedores y una hoja por vendedor.
+     * Con vendedores[]: la hoja Seleccion (si son 2 o mas, todos juntos),
+     * Vendedores solo con ellos y su total, y una hoja por cada uno.
+     */
     public function excel(Request $request)
     {
         $mes = $this->mes($request);
-        $datos = $this->datos($mes);
+        $seleccion = $this->seleccion($request);
+        $datos = $this->datos($mes, $seleccion);
         $titulo = 'AVANCE DE VENTAS ' . mb_strtoupper(Carbon::createFromFormat('Y-m', $mes)->locale('es')->isoFormat('MMMM YYYY'));
 
         $libro = new Spreadsheet();
         $libro->removeSheetByIndex(0);
 
-        $this->hojaFormato($libro, 'General', $titulo . ' - GENERAL', $datos, 'g', 0);
-        $this->hojaVendedores($libro, $titulo, $datos);
-        foreach ($datos['vendedores'] as $v) {
+        $elegidos = $datos['seleccion']['claves'];
+        if ($elegidos) {
+            $vendedores = array_values(array_filter($datos['vendedores'], function ($v) use ($elegidos) {
+                return in_array($v['clave'], $elegidos, true);
+            }));
+            $nombres = implode(', ', array_map(function ($v) { return mb_strtoupper($v['nombre']); }, $vendedores));
+            // Con uno solo basta su hoja (la del foreach de abajo).
+            if (count($vendedores) > 1) {
+                $this->hojaFormato($libro, 'Selección', $titulo . ' - SELECCIÓN: ' . $nombres, $datos, 's', 0);
+                $this->hojaVendedores($libro, $titulo, $datos, $vendedores, 's', 'TOTAL SELECCIÓN');
+            }
+        } else {
+            $vendedores = $datos['vendedores'];
+            $this->hojaFormato($libro, 'General', $titulo . ' - GENERAL', $datos, 'g', 0);
+            $this->hojaVendedores($libro, $titulo, $datos, $vendedores, 'g', 'TOTAL');
+        }
+        foreach ($vendedores as $v) {
             $this->hojaFormato($libro, $v['nombre'], $titulo . ' - ' . mb_strtoupper($v['nombre']), $datos, $v['clave'], $v['id']);
         }
         $libro->setActiveSheetIndex(0);
@@ -211,6 +235,20 @@ class AvanceVentasController extends Controller
     {
         $mes = (string) $request->get('mes', '');
         return preg_match('/^\d{4}-\d{2}$/', $mes) ? $mes : date('Y-m');
+    }
+
+    /** Claves de vendedor elegidas (vendedores[] o separadas por coma). */
+    private function seleccion(Request $request)
+    {
+        $lista = $request->input('vendedores', []);
+        if (!is_array($lista)) {
+            $lista = explode(',', (string) $lista);
+        }
+        $lista = array_filter(array_map(function ($c) { return trim((string) $c); }, $lista), function ($c) {
+            return $c !== '' && mb_strlen($c) <= 40;
+        });
+
+        return array_values(array_unique($lista));
     }
 
     /**
@@ -255,7 +293,7 @@ class AvanceVentasController extends Controller
         ]);
     }
 
-    private function datos($mes)
+    private function datos($mes, array $seleccion = [])
     {
         $desde = $mes . '-01';
         $hasta = Carbon::createFromFormat('Y-m-d', $desde)->endOfMonth()->format('Y-m-d');
@@ -333,6 +371,10 @@ class AvanceVentasController extends Controller
                 ];
             }
             $sumar($clave, $lineaId, $seccion, $f->cliente_id, $vol, $bs);
+            // La seleccion junta: un cliente que compro a dos de ellos cuenta una vez.
+            if (in_array($clave, $seleccion, true)) {
+                $sumar('s', $lineaId, $seccion, $f->cliente_id, $vol, $bs);
+            }
         }
 
         // Vendedores con objetivo pero todavia sin ventas.
@@ -363,6 +405,20 @@ class AvanceVentasController extends Controller
             return ($resultados[$b['clave']]['total']['total']['vol'] ?? 0) <=> ($resultados[$a['clave']]['total']['total']['vol'] ?? 0);
         });
 
+        // Seleccion: solo las claves que existen; su objetivo por linea es la
+        // suma de los objetivos de esos vendedores.
+        $claves = array_column($vendedores, 'clave');
+        $elegidos = array_values(array_filter($claves, function ($c) use ($seleccion) {
+            return in_array($c, $seleccion, true);
+        }));
+        $objSeleccion = [];
+        foreach ($vendedores as $v) {
+            if (!$v['id'] || !in_array($v['clave'], $elegidos, true)) continue;
+            foreach ($objetivos[$v['id']] ?? [] as $lid => $valor) {
+                $objSeleccion[$lid] = ($objSeleccion[$lid] ?? 0) + $valor;
+            }
+        }
+
         return [
             'mes' => $mes,
             'desde' => $desde,
@@ -381,6 +437,7 @@ class AvanceVentasController extends Controller
             'vendedores' => $vendedores,
             'objetivos' => (object) $objetivos,
             'resultados' => (object) $resultados,
+            'seleccion' => ['claves' => $elegidos, 'objetivos' => (object) $objSeleccion],
         ];
     }
 
@@ -392,7 +449,10 @@ class AvanceVentasController extends Controller
     private function filas($datos, $clave, $vendedorId)
     {
         $res = $datos['resultados']->$clave ?? [];
-        $obj = (array) ($datos['objetivos']->{$vendedorId} ?? []);
+        // 's' es la seleccion de vendedores: su objetivo es la suma de los de ellos.
+        $obj = $clave === 's'
+            ? (array) $datos['seleccion']['objetivos']
+            : (array) ($datos['objetivos']->{$vendedorId} ?? []);
         $objVend = [];
         if ($clave === 'g') {
             foreach ((array) $datos['objetivos'] as $vid => $porLinea) {
@@ -493,7 +553,8 @@ class AvanceVentasController extends Controller
         $hoja->freezePane('B5');
     }
 
-    private function hojaVendedores(Spreadsheet $libro, $titulo, $datos)
+    /** Una fila por vendedor y al pie el total del alcance ($clave: g general o s seleccion). */
+    private function hojaVendedores(Spreadsheet $libro, $titulo, $datos, array $vendedores, $clave, $etiquetaTotal)
     {
         $hoja = $libro->createSheet();
         $hoja->setTitle('Vendedores');
@@ -509,7 +570,7 @@ class AvanceVentasController extends Controller
         ]);
 
         $fila = 4;
-        foreach ($datos['vendedores'] as $i => $v) {
+        foreach ($vendedores as $i => $v) {
             $total = collect($this->filas($datos, $v['clave'], $v['id']))->last();
             $hoja->fromArray([
                 $i + 1, $v['nombre'], $total['objetivo'] > 0 ? $total['objetivo'] : null, $total['vol'],
@@ -518,8 +579,8 @@ class AvanceVentasController extends Controller
             $this->pintarAvance($hoja, "E$fila", $total['avance'], $datos['ritmo']['objetivo']);
             $fila++;
         }
-        $general = collect($this->filas($datos, 'g', 0))->last();
-        $hoja->fromArray(['', 'TOTAL', $general['objetivo'] > 0 ? $general['objetivo'] : null, $general['vol'],
+        $general = collect($this->filas($datos, $clave, 0))->last();
+        $hoja->fromArray(['', $etiquetaTotal, $general['objetivo'] > 0 ? $general['objetivo'] : null, $general['vol'],
             $general['avance'], $general['cobertura'], $general['bs']], null, 'A' . $fila);
         $hoja->getStyle("A$fila:G$fila")->getFont()->setBold(true);
         $hoja->getStyle("A$fila:G$fila")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('FFFF00');
