@@ -158,7 +158,12 @@
                     </q-list>
                   </q-btn-dropdown>
                 </div>
-                <div class="col-12 col-md-2"></div>
+                <div class="col-12 col-md-2">
+                  <!-- Asigna camion y color a todos los clientes que caen
+                       dentro de un poligono de la capa de zonas visible. -->
+                  <q-btn color="deep-purple" icon="polyline" no-caps label="Asignar por zona"
+                         @click="abrirAsignarZona" :loading="loading"/>
+                </div>
                 <div class="col-12 col-md-2"></div>
                 <div class="col-12 col-md-2">
                   <q-select square outlined v-model="usuario" :options="vendedores" label="Vendedor" dense
@@ -309,6 +314,56 @@
             <q-card-actions align="right">
               <q-btn flat label="Cancelar" color="primary" @click="dialgoCamion = false" :loading="loading"/>
               <q-btn label="Asignar" color="primary" type="submit" :loading="loading"/>
+            </q-card-actions>
+          </q-form>
+        </q-card-section>
+      </q-card>
+    </q-dialog>
+    <q-dialog v-model="dialogZona">
+      <q-card style="width: 340px">
+        <q-card-section class="row items-center q-pb-none">
+          <div class="text-h6">Asignar por zona</div>
+          <q-space/>
+          <q-btn flat round dense icon="close" v-close-popup/>
+        </q-card-section>
+        <q-card-section>
+          <q-form @submit.prevent="asignarZona" class="q-gutter-sm">
+            <q-select v-model="zonaPoligono" :options="poligonos" option-label="name" label="Polígono" dense outlined
+                      :rules="[val => !!val || 'Campo requerido']" @update:model-value="elegirPoligono">
+              <template v-slot:option="scope">
+                <q-item v-bind="scope.itemProps">
+                  <q-item-section avatar>
+                    <div class="muestra-zona" :style="{ background: scope.opt.color }"/>
+                  </q-item-section>
+                  <q-item-section>{{ scope.opt.name }}</q-item-section>
+                  <q-item-section side>{{ clientesEnPoligono(scope.opt).length }}</q-item-section>
+                </q-item>
+              </template>
+            </q-select>
+            <q-select v-model="auto" :options="vehiculos" option-label="placa" label="Camion Asignar" dense outlined
+                      :rules="[val => !!val || 'Campo requerido']"/>
+            <q-select v-model="color" :options="colores" option-label="zona" label="Color Asignar" dense outlined
+                      :rules="[val => !!val || 'Campo requerido']">
+              <template v-slot:option="scope">
+                <q-item v-bind="scope.itemProps">
+                  <q-item-section>
+                    <div :class="'text-center bg-'+scope.opt.color">{{ scope.opt.zona }}</div>
+                  </q-item-section>
+                </q-item>
+              </template>
+              <template v-slot:selected-item="scope">
+                <div :class="'text-center bg-'+scope.opt.color">{{ scope.opt.zona }}</div>
+              </template>
+            </q-select>
+            <q-toggle v-model="zonaSoloSinCamion" dense label="Solo los que no tienen camión"/>
+            <div v-if="zonaPoligono" class="text-caption text-grey-8">
+              Se asignarán <b>{{ clientesZona.length }}</b> clientes de {{ zonaPoligono.name }}
+              <span v-if="usuario !== 'TODOS'"> (vendedor {{ usuario }})</span>.
+            </div>
+            <q-card-actions align="right" class="q-px-none">
+              <q-btn flat label="Cancelar" color="primary" v-close-popup/>
+              <q-btn label="Asignar" color="deep-purple" type="submit" :loading="loading"
+                     :disable="!clientesZona.length"/>
             </q-card-actions>
           </q-form>
         </q-card-section>
@@ -477,6 +532,9 @@ export default {
         {label: 'OCULTO', name: 'oculto', field: 'oculto', sortable: true, align: 'center'},
       ],
       dialgoCamion: false,
+      dialogZona: false,
+      zonaPoligono: null,
+      zonaSoloSinCamion: false,
       ocultandoFila: null,
       geojsonData: null,
       geojsonData5: {
@@ -761,6 +819,19 @@ export default {
     // Solo clientes con coordenadas: un marcador con lat/lng vacio rompe el mapa
     clientesEnMapa() {
       return this.clientes.filter(c => !isNaN(parseFloat(c.Latitud)) && !isNaN(parseFloat(c.longitud)));
+    },
+    // Poligonos de la capa de zonas que se ve ahora (5, 4 o 3).
+    poligonos() {
+      return ((this.geojsonData && this.geojsonData.features) || []).map(f => ({
+        name: f.properties.name,
+        color: f.properties.color,
+        geometry: f.geometry
+      }));
+    },
+    clientesZona() {
+      if (!this.zonaPoligono) return [];
+      return this.clientesEnPoligono(this.zonaPoligono)
+        .filter(c => !this.zonaSoloSinCamion || !c.placa);
     }
   },
   mounted() {
@@ -1104,6 +1175,77 @@ export default {
         this.dialgoCamion = false
       }).finally(() => {
         this.loading = false;
+      });
+    },
+    abrirAsignarZona() {
+      this.zonaPoligono = null;
+      this.dialogZona = true;
+    },
+    // Si el poligono se llama como un color (NORTE, SUD, ZONA CENTRO...) se
+    // propone ese color; el usuario lo puede cambiar.
+    elegirPoligono(poligono) {
+      if (!poligono) return;
+      const nombre = String(poligono.name || '').toUpperCase();
+      const sugerido = this.colores.find(c => nombre.split(/[\s/]+/).includes(c.zona));
+      if (sugerido) this.color = sugerido;
+      // Centra el mapa en el poligono elegido.
+      if (this.mapa) {
+        const puntos = this.anillosDe(poligono.geometry).flat().map(([lng, lat]) => [lat, lng]);
+        if (puntos.length) this.mapa.fitBounds(latLngBounds(puntos), {padding: [20, 20]});
+      }
+    },
+    // Anillos exteriores del poligono en [lng, lat] (Polygon o MultiPolygon).
+    anillosDe(geometry) {
+      if (!geometry) return [];
+      if (geometry.type === 'Polygon') return [geometry.coordinates[0]];
+      if (geometry.type === 'MultiPolygon') return geometry.coordinates.map(p => p[0]);
+      return [];
+    },
+    // Ray casting: cuenta cuantas veces una semirrecta cruza el borde.
+    puntoEnAnillo(lng, lat, anillo) {
+      let dentro = false;
+      for (let i = 0, j = anillo.length - 1; i < anillo.length; j = i++) {
+        const [xi, yi] = anillo[i];
+        const [xj, yj] = anillo[j];
+        if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) dentro = !dentro;
+      }
+      return dentro;
+    },
+    // Clientes visibles (respeta el filtro de vendedor) dentro del poligono.
+    clientesEnPoligono(poligono) {
+      const anillos = this.anillosDe(poligono.geometry);
+      return this.clientesEnMapa.filter(c => {
+        const lat = parseFloat(c.Latitud);
+        const lng = parseFloat(c.longitud);
+        return anillos.some(a => this.puntoEnAnillo(lng, lat, a));
+      });
+    },
+    asignarZona() {
+      const listado = this.clientesZona;
+      if (!listado.length || !this.auto || !this.color) return;
+      this.$q.dialog({
+        title: 'Asignar por zona',
+        message: 'Se asignará el camión ' + (this.auto.placa || 'SIN ASIGNAR') + ' y el color ' + this.color.zona +
+          ' a ' + listado.length + ' clientes de ' + this.zonaPoligono.name + '.',
+        cancel: {label: 'Cancelar', flat: true},
+        ok: {label: 'Asignar', color: 'deep-purple', unelevated: true}
+      }).onOk(() => {
+        this.loading = true;
+        this.$api.post("updaVehiPed", {
+          fecha: this.fecha,
+          placa: this.auto.placa,
+          listado: listado.map(c => ({idCli: c.idCli})),
+          color: this.color
+        }).then(() => {
+          this.$q.notify({type: 'positive', message: 'Se asignaron ' + listado.length + ' clientes'});
+          this.dialogZona = false;
+          this.desmarcarTodo();
+          this.buscar();
+        }).catch(err => {
+          this.$q.notify({type: 'negative', message: err.response?.data?.message || 'No se pudo asignar'});
+        }).finally(() => {
+          this.loading = false;
+        });
       });
     },
     cambiar() {

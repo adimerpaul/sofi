@@ -3436,6 +3436,9 @@ class FacturacionController extends Controller
             // factura queda solo el texto.
             'observacion'   => ['required', 'string',
                 \Illuminate\Validation\Rule::exists('motivos_anulacion', 'nombre')->where('activo', true)],
+            // TOTAL o PARCIAL: solo un dato para el reporte de anulados. La
+            // anulacion es la misma (todo el comprobante y todo el stock).
+            'tipo'          => 'nullable|in:TOTAL,PARCIAL',
         ], [
             'observacion.required' => 'Elija el motivo de anulación',
             'observacion.exists'   => 'El motivo de anulación no existe o está inactivo',
@@ -3513,6 +3516,7 @@ class FacturacionController extends Controller
             $factura->update([
                 'estado'                => 'ANULADO',
                 'motivo_anulacion'      => $motivos[$datos['codigo_motivo']],
+                'tipo_anulacion'        => $datos['tipo'] ?? 'TOTAL',
                 'anulacion_observacion' => $observacion !== '' ? $observacion : null,
                 'anulado_at'            => now(),
                 'anulado_por'           => $usuario->CodAut ?? null,
@@ -3741,7 +3745,10 @@ class FacturacionController extends Controller
             $original->update([
                 'estado'                => 'ANULADO',
                 'motivo_anulacion'      => $motivos[$motivo],
+                // Lo que el cliente devolvio: anulacion PARCIAL en el reporte.
+                'tipo_anulacion'        => 'PARCIAL',
                 'anulado_at'            => now(),
+                'anulado_por'           => $usuario->CodAut ?? null,
             ]);
 
             $nueva = Factura::create([
@@ -4943,6 +4950,7 @@ class FacturacionController extends Controller
             ['Hijo (ID)', 'hijo', 10, null], ['Qué cambió vs. el padre', 'cambio_padre', 40, null],
             ['¿Cambió vs. pedido?', 'cambio_pedido', 10, null], ['Cambios vs. pedido', 'cambios_pedido', 40, null],
             ['Anulado el', 'anulado_at', 16, null], ['Anulado por', 'anulado_por', 20, null],
+            ['Tipo anulación', 'tipo_anulacion', 11, null],
             // Los dos motivos por separado: el de Impuestos (uno de 4 fijos) y el
             // elegido de Facturacion > Motivos de anulacion.
             ['Motivo Impuestos', 'motivo_impuestos', 30, null], ['Motivo anulación', 'motivo_elegido', 30, null],
@@ -5065,6 +5073,8 @@ class FacturacionController extends Controller
                 'cambios_pedido' => implode(' · ', (array) (($f->cambio_pedido_campos ?? [])['resumen'] ?? [])),
                 'anulado_at'     => $f->anulado_at ? $f->anulado_at->format('d/m/Y H:i') : '',
                 'anulado_por'    => $f->anulado_por ? ($personal[$f->anulado_por]->nombre ?? (string) $f->anulado_por) : '',
+                // TOTAL o PARCIAL: lo que se eligio al anular.
+                'tipo_anulacion' => $activo ? '' : $f->tipoAnulacion(),
                 'motivo'         => trim((string) ($f->anulacion_observacion ?: $f->motivo_anulacion)),
                 'motivo_impuestos' => trim((string) $f->motivo_anulacion),
                 'motivo_elegido' => trim((string) $f->anulacion_observacion),
@@ -5411,6 +5421,7 @@ class FacturacionController extends Controller
                     'anulacion_motivo' => $f->estado === 'ANULADO' ? (trim((string) $f->anulacion_observacion) ?: null) : null,
                     'anulacion_siat'   => $f->estado === 'ANULADO' ? (trim((string) $f->motivo_anulacion) ?: null) : null,
                     'anulado_at'       => $f->estado === 'ANULADO' && $f->anulado_at ? date('d/m/Y H:i', strtotime((string) $f->anulado_at)) : null,
+                    'anulacion_tipo'   => $f->estado === 'ANULADO' ? $f->tipoAnulacion() : null,
                 ];
             })->values()]);
         }
@@ -5519,6 +5530,7 @@ class FacturacionController extends Controller
             // Dos columnas: el motivo elegido al anular y el de Impuestos.
             $motivo = trim((string) $f->anulacion_observacion);
             $motivoImpuestos = trim((string) $f->motivo_anulacion);
+            $tipoAnulacion = $f->tipoAnulacion();
 
             foreach ($f->detalles as $d) {
                 $prod = $familias[trim((string) $d->cod_prod)] ?? null;
@@ -5540,8 +5552,9 @@ class FacturacionController extends Controller
                     // Lo vendido por peso va en kilos; lo demas, en su cantidad.
                     'peso'       => (float) $d->peso > 0 ? (float) $d->peso : (float) $d->cantidad,
                     'importe'    => (float) $d->subtotal,
-                    // Toda anulacion de Sofia es del comprobante completo.
-                    'motivo'     => $motivo !== '' ? $motivo . ' TOTAL' : '',
+                    // Como en el sistema de caja: el motivo y si fue TOTAL o PARCIAL.
+                    'motivo'     => $motivo !== '' ? $motivo . ' ' . $tipoAnulacion : $tipoAnulacion,
+                    'tipo_anulacion' => $tipoAnulacion,
                     'motivo_impuestos' => $motivoImpuestos,
                     'placa'      => trim((string) $f->placa),
                 ];
@@ -5610,7 +5623,8 @@ class FacturacionController extends Controller
                 ['SUBFAMILIA', 'subfamilia', 6, false], ['VENDEDOR', 'vendedor', 8, false],
                 ['COD. PRODUCTO', 'cod_prod', 4, false], ['PRODUCTO', 'producto', 10, false],
                 ['PESO', 'peso', 4, true], ['IMPORTE', 'importe', 5, true],
-                ['MOTIVO ANUL', 'motivo', 8, false], ['MOTIVO IMPUESTOS', 'motivo_impuestos', 8, false],
+                ['MOTIVO ANUL', 'motivo', 8, false], ['TIPO ANUL', 'tipo_anulacion', 5, false],
+                ['MOTIVO IMPUESTOS', 'motivo_impuestos', 8, false],
                 ['PLACA', 'placa', 5, false],
             ];
         }

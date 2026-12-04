@@ -1231,6 +1231,8 @@ export default {
         { name: 'anulado_at', label: 'Anulado el', field: 'anulado_at', align: 'left' },
         { name: 'anulado_por', label: 'Anulado por', field: 'anulado_por', align: 'left', sortable: true },
         { name: 'motivo', label: 'Motivo', field: 'motivo', align: 'left', sortable: true },
+        // TOTAL o PARCIAL, elegido al anular.
+        { name: 'tipo_anulacion', label: 'Anulación', field: 'tipo_anulacion', align: 'left', sortable: true },
         { name: 'relacion', label: 'Relación', field: 'relacion', align: 'left', sortable: true },
         { name: 'hijo', label: 'Reemplazado por', field: 'hijo', align: 'left' }
       ],
@@ -1591,8 +1593,9 @@ export default {
       const suma = lista => lista.reduce((s, f) => s + Number(f.total || 0), 0)
       if (panel === 'anulados') {
         const reemplazados = filas.filter(f => f.hijo).length
+        const parciales = filas.filter(f => f.tipo_anulacion === 'PARCIAL').length
         return [
-          { titulo: 'Anulados', valor: filas.length },
+          { titulo: 'Anulados', valor: filas.length, sub: (filas.length - parciales) + ' totales · ' + parciales + ' parciales' },
           { titulo: 'Importe anulado Bs', valor: this.bs(suma(filas)), clase: 'text-negative' },
           { titulo: 'Reemplazados', valor: reemplazados, sub: 'refacturados con otro comprobante' },
           { titulo: 'Sin reemplazo', valor: filas.length - reemplazados, clase: 'text-orange-9' }

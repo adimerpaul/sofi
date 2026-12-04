@@ -8,6 +8,14 @@
       <div class="col-12 col-sm-3">
         <q-input v-model="filters.to" type="date" label="Hasta (fecha encuesta)" dense outlined />
       </div>
+      <div class="col-12 q-pt-xs">
+        <q-btn-group outline>
+          <q-btn outline dense no-caps size="sm" color="primary" label="Esta semana" @click="periodo('semana', 0)"/>
+          <q-btn outline dense no-caps size="sm" color="primary" label="Semana anterior" @click="periodo('semana', -1)"/>
+          <q-btn outline dense no-caps size="sm" color="primary" label="Este mes" @click="periodo('mes', 0)"/>
+          <q-btn outline dense no-caps size="sm" color="primary" label="Mes anterior" @click="periodo('mes', -1)"/>
+        </q-btn-group>
+      </div>
 
       <div class="col-12 col-sm-3">
         <q-input
@@ -81,7 +89,7 @@
       <thead>
       <tr>
         <th class="text-left">#</th>
-        <th class="text-left">Fecha (encuesta / creación)</th>
+        <th class="text-left">Fecha y hora</th>
         <th class="text-left">Cliente</th>
         <th class="text-left">Usuario</th>
         <th class="text-left">Score</th>
@@ -98,8 +106,10 @@
         <td class="text-left">{{ i + 1 }}</td>
 
         <td class="text-left">
-          <div>{{ r.encuesta_date || '-' }}</div>
-          <div class="text-caption text-grey-7">{{ formatDateTime(r.created_at) }}</div>
+          <div class="no-wrap">
+            {{ r.encuesta_date || '-' }}
+            <b v-if="r.hora || r.created_at">{{ r.hora || formatHora(r.created_at) }}</b>
+          </div>
         </td>
 
         <td class="text-left">
@@ -302,9 +312,10 @@ export default {
       const p = (Number(avg) || 0) * 10
       return Math.max(0, Math.min(100, p))
     },
-    formatDateTime (val) {
+    // Hora en que el cliente lleno la encuesta.
+    formatHora (val) {
       if (!val) return ''
-      return date.formatDate(val, 'YYYY-MM-DD HH:mm')
+      return date.formatDate(val, 'HH:mm')
     },
     shortUA (ua) {
       if (!ua) return '-'
@@ -312,8 +323,64 @@ export default {
       if (ua.length <= 48) return ua
       return ua.slice(0, 48) + '…'
     },
+    // Llena Desde/Hasta con la semana (lunes a domingo) o el mes, y busca.
+    periodo (tipo, desplazamiento) {
+      const hoy = new Date()
+      let desde, hasta
+      if (tipo === 'semana') {
+        const lunes = date.subtractFromDate(hoy, { days: (hoy.getDay() + 6) % 7 })
+        desde = date.addToDate(lunes, { days: 7 * desplazamiento })
+        hasta = date.addToDate(desde, { days: 6 })
+      } else {
+        desde = new Date(hoy.getFullYear(), hoy.getMonth() + desplazamiento, 1)
+        hasta = new Date(hoy.getFullYear(), hoy.getMonth() + desplazamiento + 1, 0)
+      }
+      this.filters.from = date.formatDate(desde, 'YYYY-MM-DD')
+      this.filters.to = date.formatDate(hasta, 'YYYY-MM-DD')
+      this.load()
+    },
+    // Hoja "Resumen": como la tabla dinamica de Excel, un dia por fila y un
+    // usuario por columna. Primero cuantas encuestas (Cuenta de Score) y
+    // debajo la suma de los puntajes (Suma de Score), con Total general.
+    hojaResumen () {
+      const dias = [...new Set(this.rows.map(r => r.encuesta_date || ''))].sort()
+      const usuarios = [...new Set(this.rows.map(r => r.usuario_nombre || 'Sin usuario'))].sort((a, b) => a.localeCompare(b))
+      const clave = i => 'u' + i
+
+      const columns = [{ label: 'Cuenta de Score', value: 'fila' }]
+        .concat(usuarios.map((u, i) => ({ label: u, value: clave(i) })))
+        .concat([{ label: 'Total general', value: 'total' }])
+
+      const tabla = (medida) => {
+        const celda = (dia, usuario) => this.rows
+          .filter(r => (dia === null || (r.encuesta_date || '') === dia) && (usuario === null || (r.usuario_nombre || 'Sin usuario') === usuario))
+          .reduce((s, r) => s + medida(r), 0)
+        const fila = (dia, etiqueta) => {
+          const f = { fila: etiqueta, total: celda(dia, null) }
+          // Vacio donde no hubo encuestas, como en la tabla dinamica.
+          usuarios.forEach((u, i) => {
+            const v = celda(dia, u)
+            const hubo = this.rows.some(r => (dia === null || (r.encuesta_date || '') === dia) && (r.usuario_nombre || 'Sin usuario') === u)
+            f[clave(i)] = hubo ? v : ''
+          })
+          return f
+        }
+        return dias.map(d => fila(d, d)).concat([fila(null, 'Total general')])
+      }
+
+      const encabezado = { fila: 'Suma de Score', total: 'Total general' }
+      usuarios.forEach((u, i) => { encabezado[clave(i)] = u })
+
+      const content = tabla(() => 1)
+        .concat([{}, encabezado])
+        .concat(tabla(r => Number(r.score) || 0))
+
+      return { sheet: 'Resumen', columns, content }
+    },
     async exportXlsx () {
       try {
+        // Siempre con las fechas elegidas (semana, mes o el rango que sea).
+        await this.load()
         if (!this.rows.length) {
           this.$q.notify({ type: 'warning', message: 'No hay datos para exportar' })
           return
@@ -368,15 +435,15 @@ export default {
         ]
 
         // 3) Definición del archivo
-        const data = [{
+        const data = [this.hojaResumen(), {
           sheet: 'Encuestas',
           columns,
           content
         }]
 
-        const now = date.formatDate(Date.now(), 'YYYYMMDD_HHmmss')
+        const rango = (this.filters.from || '') + (this.filters.to && this.filters.to !== this.filters.from ? '_al_' + this.filters.to : '')
         const settings = {
-          fileName: `reporte-encuestas_${now}`,
+          fileName: `reporte-encuestas_${rango || date.formatDate(Date.now(), 'YYYYMMDD_HHmmss')}`,
           extraLength: 3
         }
 

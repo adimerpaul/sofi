@@ -363,9 +363,27 @@ class EncuestaController extends Controller{
         if ($to   = $request->input('to'))   $q->whereDate('encuesta_date', '<=', $to);
         $q->orderByDesc('created_at');
 
+        // created_at esta oculto en el modelo; el listado lo necesita para la
+        // hora en que el cliente lleno la encuesta (ya en hora de La Paz).
+        $conHora = function ($encuesta) {
+            $encuesta->makeVisible('created_at');
+            $encuesta->setAttribute('hora', optional($encuesta->created_at)->format('H:i'));
+        };
+
+        // all=1 (pantalla de encuestas): todo el rango de fechas, sin cortar
+        // en 200, para que el resumen de un mes cuadre. Exige el rango.
+        if ($request->boolean('all') && $request->filled('from') && $request->filled('to')) {
+            $filas = $q->get();
+            $filas->each($conHora);
+            return response()->json($filas);
+        }
+
         $perPage = (int)($request->input('per_page', 10000));
         $perPage = max(1, min(200, $perPage));
 
-        return response()->json($q->paginate($perPage));
+        $pagina = $q->paginate($perPage);
+        $pagina->getCollection()->each($conHora);
+
+        return response()->json($pagina);
     }
 }

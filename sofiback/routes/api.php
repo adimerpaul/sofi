@@ -42,6 +42,12 @@ Route::group(['middleware'=>'auth:sanctum'],function (){
     Route::post('/usuarioPermisos/{id}',[\App\Http\Controllers\UserController::class,'updateUsuarioPermisos']);
     Route::resource('/cliente',\App\Http\Controllers\ClienteController::class);
     Route::resource('/user',\App\Http\Controllers\UserController::class);
+    // Catalogo de camiones y cambio de nombre (reescribe pedidos, comprobantes, etc. desde una fecha).
+    Route::get('/camiones',[\App\Http\Controllers\CamionController::class,'index']);
+    Route::post('/camiones',[\App\Http\Controllers\CamionController::class,'store']);
+    Route::get('/camiones/cambios',[\App\Http\Controllers\CamionController::class,'cambios']);
+    Route::put('/camiones/{id}',[\App\Http\Controllers\CamionController::class,'update']);
+    Route::post('/camiones/{id}/renombrar',[\App\Http\Controllers\CamionController::class,'renombrar']);
 
     Route::get('encuestas', [EncuestaController::class, 'index']);
 

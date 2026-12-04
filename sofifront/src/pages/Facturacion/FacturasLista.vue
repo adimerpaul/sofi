@@ -1065,6 +1065,28 @@
             </template>
           </div>
         </q-card-section>
+        <!-- Total o parcial: lo primero que se elige, en botones grandes.
+             Es un dato para el reporte de anulados. -->
+        <q-card-section v-if="puedeElegirTipo" class="q-pt-none">
+          <div class="row q-col-gutter-sm">
+            <div class="col-6">
+              <q-btn
+                class="full-width" no-caps unelevated icon="block" label="Anulación total"
+                :color="tipoAnulacion === 'TOTAL' ? 'negative' : 'grey-3'"
+                :text-color="tipoAnulacion === 'TOTAL' ? 'white' : 'grey-8'"
+                padding="sm" @click="tipoAnulacion = 'TOTAL'"
+              />
+            </div>
+            <div class="col-6">
+              <q-btn
+                class="full-width" no-caps unelevated icon="remove_circle_outline" label="Anulación parcial"
+                :color="tipoAnulacion === 'PARCIAL' ? 'orange-8' : 'grey-3'"
+                :text-color="tipoAnulacion === 'PARCIAL' ? 'white' : 'grey-8'"
+                padding="sm" @click="tipoAnulacion = 'PARCIAL'"
+              />
+            </div>
+          </div>
+        </q-card-section>
         <q-card-section class="q-pt-none">
           <div class="text-subtitle2 q-mb-sm">Tipo de anulación</div>
           <q-option-group
@@ -1183,6 +1205,8 @@ export default {
       motivosInternos: [],
       cargandoMotivos: false,
       anulando: false,
+      // TOTAL o PARCIAL: se guarda con la anulacion y sale en el reporte.
+      tipoAnulacion: 'TOTAL',
       // El dialogo de anulacion tambien sirve para Editar: anula y abre el pedido.
       editando: false,
       imprimiendo: null,
@@ -1261,6 +1285,10 @@ export default {
     }
   },
   computed: {
+    // Total/Parcial al anular (no en Editar, ni al completar en Impuestos una ya anulada).
+    puedeElegirTipo () {
+      return !this.editando && this.sel.estado !== 'ANULADO'
+    },
     can () {
       return this.$store.getters['login/can']
     },
@@ -2065,6 +2093,7 @@ export default {
       this.editando = false
       this.codigoMotivoAnulacion = null
       this.motivoInterno = null
+      this.tipoAnulacion = 'TOTAL'
       this.cargarMotivosAnulacion()
       this.dialogAnular = true
     },
@@ -2140,6 +2169,7 @@ export default {
     pedirEdicion (row) {
       this.sel = row
       this.editando = true
+      this.tipoAnulacion = 'TOTAL'
       // Con retorno parcial el motivo es la nota devuelta; si no, mal emitida.
       this.codigoMotivoAnulacion = this.retornoPendiente(row) ? 3 : 1
       this.motivoInterno = null
@@ -2153,7 +2183,8 @@ export default {
 
       this.$api.put('facturacion/' + this.sel.id + '/anular', {
         codigo_motivo: this.codigoMotivoAnulacion,
-        observacion: this.motivoInterno
+        observacion: this.motivoInterno,
+        tipo: this.tipoAnulacion
       })
         .then(res => {
           this.dialogAnular = false

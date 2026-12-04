@@ -73,6 +73,8 @@ class Factura extends Model
         'anulacion_observacion',
         'anulado_at',
         'anulado_por',
+        // TOTAL o PARCIAL, elegido al anular; ver AddTipoAnulacionToFacturas.
+        'tipo_anulacion',
     ];
 
     /** El XML enviado al SIAT pesa varios KB y no lo usa ninguna pantalla. */
@@ -96,6 +98,12 @@ class Factura extends Model
     public function detalles()
     {
         return $this->hasMany(FacturaDetalle::class);
+    }
+
+    /** TOTAL o PARCIAL; los anulados de antes no lo guardaban y eran todos TOTAL. */
+    public function tipoAnulacion()
+    {
+        return $this->tipo_anulacion === 'PARCIAL' ? 'PARCIAL' : 'TOTAL';
     }
 
     public function cliente()

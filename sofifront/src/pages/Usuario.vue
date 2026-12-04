@@ -42,7 +42,10 @@
           <q-btn flat round dense color="primary" icon="edit" size="sm" @click="editarUsuario">
             <q-tooltip>Modificar datos del usuario</q-tooltip>
           </q-btn>
-          <span class="text-caption text-grey" v-if="usuario.placa">Camión: {{ usuario.placa }}</span>
+          <q-btn outline dense no-caps size="sm" color="primary" icon="local_shipping"
+                 :label="usuario.placa ? 'Camión: ' + usuario.placa : 'Camiones'" @click="dialogCamiones = true">
+            <q-tooltip>Administrar camiones: nombre, color y camineros</q-tooltip>
+          </q-btn>
           <q-space/>
           <q-btn outline color="positive" icon="done_all" label="Todo" size="sm" dense no-caps @click="marcarTodo"/>
           <q-btn outline color="negative" icon="remove_done" label="Ninguno" size="sm" dense no-caps @click="quitarTodo"/>
@@ -89,6 +92,16 @@
       </q-card>
     </div>
   </div>
+
+  <q-dialog v-model="dialogCamiones">
+    <q-card style="width: 900px; max-width: 98vw">
+      <q-card-section class="row items-center q-pa-xs">
+        <q-space/>
+        <q-btn icon="close" flat round dense v-close-popup/>
+      </q-card-section>
+      <camiones-admin :resaltar="usuario ? usuario.placa || '' : ''" @cambio="cargar"/>
+    </q-card>
+  </q-dialog>
 
   <q-dialog v-model="dialogUsuario" persistent>
     <q-card style="width: 480px; max-width: 95vw">
@@ -149,8 +162,11 @@
 </template>
 
 <script>
+import CamionesAdmin from 'components/CamionesAdmin.vue'
+
 export default {
   name: 'Usuario',
+  components: { CamionesAdmin },
   data() {
     return {
       filter: '',
@@ -165,6 +181,7 @@ export default {
       placas: [],
       placasFiltradas: [],
       dialogUsuario: false,
+      dialogCamiones: false,
       guardandoUsuario: false,
       verPasw: false,
       form: {}
@@ -218,6 +235,10 @@ export default {
         this.$api.get('permisosList')
       ]).then(([resUsers, resPerms]) => {
         this.usuarios = resUsers.data
+        // Tras renombrar un camion el usuario abierto cambia de placa.
+        if (this.usuario) {
+          this.usuario = this.usuarios.find(u => String(u.CodAut) === String(this.usuario.CodAut)) || this.usuario
+        }
         this.roles = resPerms.data.roles
         this.permisos = resPerms.data.permisos
         this.placas = resPerms.data.placas || []
