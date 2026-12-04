@@ -148,6 +148,12 @@
             <q-icon name="schedule" color="orange-9" size="15px"/>
             <span class="caja-monto text-orange-9">{{ money(resumen.por_cobrar) }}</span>
           </div>
+          <!-- Peso total que lleva el camion en el dia. Al tocarlo se ve
+               producto por producto. -->
+          <div class="col caja-dato cursor-pointer" @click="dialogPeso = true">
+            <q-icon name="scale" color="blue-grey-8" size="15px"/>
+            <span class="caja-monto text-blue-grey-9">{{ cantidad(pesoCarga.total) }} kg</span>
+          </div>
         </div>
       </div>
     </div>
@@ -888,6 +894,44 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+    <!-- Peso de la carga, producto por producto. -->
+    <q-dialog v-model="dialogPeso" :maximized="esMovil">
+      <q-card style="width: 560px; max-width: 100vw">
+        <q-card-section class="row items-center q-pb-none">
+          <div>
+            <div class="text-subtitle1 text-weight-bold">Peso de la carga · {{ fecha }}</div>
+            <div class="text-caption text-grey-8">
+              Peso total: <b>{{ cantidad(pesoCarga.total) }} kg</b>
+            </div>
+          </div>
+          <q-space/>
+          <q-btn icon="close" flat round dense v-close-popup/>
+        </q-card-section>
+        <q-markup-table flat dense separator="horizontal" class="q-mt-sm">
+          <thead>
+            <tr>
+              <th class="text-left">Producto</th>
+              <th class="text-right">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="!pesoCarga.productos.length">
+              <td colspan="2" class="text-center text-grey">Sin productos para esta fecha</td>
+            </tr>
+            <tr v-for="p in pesoCarga.productos" :key="p.clave">
+              <td class="text-left texto-producto-peso">{{ p.nombre }}</td>
+              <td class="text-right no-wrap">{{ cantidad(p.total) }} {{ p.unidad }}</td>
+            </tr>
+          </tbody>
+          <tfoot v-if="pesoCarga.productos.length">
+            <tr class="text-weight-bold">
+              <td class="text-left">Total kg</td>
+              <td class="text-right no-wrap">{{ cantidad(pesoCarga.total) }} kg</td>
+            </tr>
+          </tfoot>
+        </q-markup-table>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -934,6 +978,7 @@ export default {
       rectificando: {},
       // Qué notas tienen el detalle de productos desplegado, por factura_id.
       detalleAbierto: {},
+      dialogPeso: false,
       // Sin crédito: no lo elige el caminero, ya viene decidido en la venta.
       formasPago: [
         { label: 'Efectivo', value: 'CONTADO' },
@@ -1102,6 +1147,33 @@ export default {
     // completa y sus pedidos van como tarjetas en vez de filas.
     esMovil () {
       return this.$q.screen.lt.md
+    },
+    /**
+     * El peso total que lleva el camion en el dia, producto por producto (de
+     * todas sus notas, entregadas o no). Lo de balanza (KG y CAJA) va en
+     * kilos; lo que va por unidad no tiene peso y va en unidades.
+     */
+    pesoCarga () {
+      const porProducto = {}
+      const redondear = n => Math.round(n * 100) / 100
+      this.entregas.forEach(entrega => {
+        (entrega.detalles || []).forEach(item => {
+          const porPeso = Number(item.peso) > 0
+          const clave = (item.cod_prod || item.nombre) + (porPeso ? '|kg' : '|u')
+          if (!porProducto[clave]) {
+            porProducto[clave] = { clave, nombre: item.nombre, unidad: porPeso ? 'kg' : (item.unidad || 'u'), porPeso, total: 0 }
+          }
+          porProducto[clave].total += Number(porPeso ? item.peso : item.cantidad) || 0
+        })
+      })
+      const productos = Object.values(porProducto)
+        .map(p => ({ ...p, total: redondear(p.total) }))
+        // Primero lo que mas pesa; lo que va por unidad al final.
+        .sort((a, b) => (b.porPeso - a.porPeso) || (b.total - a.total))
+      return {
+        productos,
+        total: redondear(productos.filter(p => p.porPeso).reduce((s, p) => s + p.total, 0))
+      }
     },
     /** Las notas del punto que todavia no se cerraron. */
     pendientesPunto () {
@@ -1935,6 +2007,10 @@ export default {
 .caja-monto {
   font-size: 13px;
   font-weight: 700;
+}
+.texto-producto-peso {
+  white-space: normal;
+  font-size: 12px;
 }
 
 .barra-buscar {

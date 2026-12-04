@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\PapeleriaSofia;
 use App\Services\CargaCamion;
+use App\Services\NombreCamion;
 use App\Services\RecojoDelDia;
 use App\Services\TipoPedido;
 use Illuminate\Http\JsonResponse;
@@ -452,6 +453,13 @@ class CamineroController extends Controller
         if ($factura->estado === 'ANULADO') {
             return [null, $placa, response()->json(['message' => 'El comprobante está anulado'], 422)];
         }
+
+        // El camion con el nombre del dia de reparto de la nota (al corregir
+        // un dia anterior a un cambio de nombre).
+        $placa = NombreCamion::enFecha(
+            trim((string) $request->user()->placa),
+            $factura->fecha_entrega ?: $factura->fecha
+        );
 
         if ($factura->pedido_nro) {
             $pedido = DB::table('tbpedidos')
@@ -1304,9 +1312,16 @@ class CamineroController extends Controller
         return trim($usuario->Nombre1 . ' ' . $usuario->App1);
     }
 
-    private function placa(Request $request)
+    /**
+     * El camion del usuario con el nombre que tenia en la fecha consultada:
+     * si se renombro desde hoy, los dias anteriores siguen con el viejo.
+     */
+    private function placa(Request $request, $fecha = null)
     {
-        return trim((string) $request->user()->placa);
+        $placa = trim((string) $request->user()->placa);
+        $fecha = $fecha ?: $request->input('fecha');
+
+        return $fecha ? NombreCamion::enFecha($placa, $fecha) : $placa;
     }
 
     /** Metros entre el celular del caminero y el punto del cliente. */

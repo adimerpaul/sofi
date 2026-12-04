@@ -473,6 +473,9 @@ Route::group(['middleware'=>'auth:sanctum'],function (){
     // Ocultar / restablecer desde el mapa (mismo oculto que Facturacion > Pedidos).
     Route::post('/mapClientes/ocultar',[\App\Http\Controllers\PedidoController::class,'ocultarMapa']);
     Route::post('/detallePedMap',[\App\Http\Controllers\PedidoController::class,'detallePedMap']);
+    // Poligonos de zonas del mapa de clientes (capas 5, 4, 3...).
+    Route::resource('/poligonos',\App\Http\Controllers\PoligonoController::class)->only(['index','store','update','destroy']);
+    Route::resource('/poligonoPadres',\App\Http\Controllers\PoligonoPadreController::class)->only(['index','store','update','destroy']);
 
     Route::post('/listVehiculo',[\App\Http\Controllers\PedidoController::class,'listVehiculo']);
     Route::post('/updaVehiPed',[\App\Http\Controllers\PedidoController::class,'updaVehiPed']);
