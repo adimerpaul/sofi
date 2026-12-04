@@ -26,6 +26,9 @@
         <q-chip dense square color="blue-grey-1" text-color="blue-grey-9" icon="receipt_long">
           {{ totales.cerrados }}/{{ totales.total }} · {{ totales.porcentaje }}%
         </q-chip>
+        <q-chip dense square color="brown-1" text-color="brown-9" icon="scale">
+          {{ kilos(totales.peso) }}
+        </q-chip>
         <q-chip dense square color="green-1" text-color="green-9" icon="payments">
           Ef. {{ money(totales.efectivo) }}
         </q-chip>
@@ -48,13 +51,14 @@
                 <th class="text-left">Camión</th>
                 <th class="text-left" style="min-width: 150px">Avance</th>
                 <th class="text-right">Monto</th>
+                <th class="text-right">Peso</th>
                 <th class="text-right">Ef. / QR</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!camiones.length">
-                <td colspan="5" class="text-center text-grey-6 q-pa-md">
+                <td colspan="6" class="text-center text-grey-6 q-pa-md">
                   {{ cargando ? 'Cargando…' : 'Sin comprobantes en camiones esta jornada' }}
                 </td>
               </tr>
@@ -90,6 +94,7 @@
                   <div class="text-caption text-grey-6">{{ c.cerrados }}/{{ c.total }} boletas</div>
                 </td>
                 <td class="text-right">{{ money(c.monto) }}</td>
+                <td class="text-right text-no-wrap">{{ kilos(c.peso) }}</td>
                 <td class="text-right text-caption">
                   <div class="text-green-9">{{ money(c.efectivo) }}</div>
                   <div class="text-indigo-9">{{ money(c.qr) }}</div>
@@ -140,7 +145,7 @@
                      quitar marcas (al filtrar) con getPopup is not a function. -->
                 <div class="marca" :class="'bg-' + colorEstado(m.cliente.estado)"
                      :style="{ borderColor: m.cliente.zona_hex || '#fff' }"
-                     :title="m.cliente.nombre + ' · ' + m.cliente.comprobantes.length + ' comprobante(s) · Bs ' + money(m.cliente.total)">
+                     :title="m.cliente.nombre + ' · ' + m.cliente.comprobantes.length + ' comprobante(s) · Bs ' + money(m.cliente.total) + ' · ' + kilos(m.cliente.peso)">
                   {{ m.numero }}
                   <span v-if="m.cliente.comprobantes.length > 1" class="marca-cantidad">{{ m.cliente.comprobantes.length }}</span>
                 </div>
@@ -210,6 +215,7 @@
             </q-td>
             <q-td key="total" :props="props">
               <div class="text-weight-bold">{{ money(props.row.total) }}</div>
+              <div class="text-caption text-brown-8">{{ kilos(props.row.peso) }}</div>
               <div class="text-caption text-grey-7">{{ props.row.tipo_pago }}</div>
             </q-td>
             <q-td key="estado" :props="props">
@@ -270,7 +276,7 @@
               <q-badge v-for="p in clienteSel.placas" :key="p" color="grey-8" :label="p"/>
               <span class="text-caption">
                 {{ clienteSel.comprobantes.length }} comprobante{{ clienteSel.comprobantes.length === 1 ? '' : 's' }} ·
-                <b>Bs {{ money(clienteSel.total) }}</b>
+                <b>Bs {{ money(clienteSel.total) }}</b> · <b class="text-brown-8">{{ kilos(clienteSel.peso) }}</b>
               </span>
             </div>
           </div>
@@ -296,6 +302,7 @@
               </div>
               <div class="col-auto text-right">
                 <div class="text-weight-bold">Bs {{ money(c.total) }}</div>
+                <div class="text-caption text-brown-8">{{ kilos(c.peso) }}</div>
                 <div class="text-caption">
                   {{ c.tipo_pago }}
                   <span v-if="c.efectivo" class="text-green-9"> · Ef. {{ money(c.efectivo) }}</span>
@@ -346,7 +353,7 @@ export default {
       tipos: ['NORMAL', 'POLLO', 'CERDO', 'RES', 'PODIUM', 'HUEVO'],
       jornada: '',
       cargando: false,
-      totales: { total: 0, cerrados: 0, porcentaje: 0, efectivo: 0, qr: 0, credito: 0 },
+      totales: { total: 0, cerrados: 0, porcentaje: 0, peso: 0, efectivo: 0, qr: 0, credito: 0 },
       camiones: [],
       comprobantes: [],
       // Camion elegido en la tabla; null = todos.
@@ -473,7 +480,8 @@ export default {
             zona_hex: c.zona_hex,
             comprobantes: [],
             placas: [],
-            total: 0
+            total: 0,
+            peso: 0
           }
           lista.push(cliente)
         }
@@ -481,6 +489,7 @@ export default {
         cliente.comprobantes.push(c)
         if (!cliente.placas.includes(c.placa)) cliente.placas.push(c.placa)
         cliente.total += Number(c.total) || 0
+        cliente.peso += Number(c.peso) || 0
       })
       // El color de la marca: lo que falta resolver manda sobre lo ya entregado.
       const prioridad = ['PENDIENTE', 'NO ENTREGADO', 'RECHAZADO', 'RETORNO PARCIAL', 'ENTREGADO']
@@ -548,6 +557,8 @@ export default {
   },
   methods: {
     money (v) { return Number(v || 0).toFixed(2) },
+    // Peso en kg de lo pesado (KG y CAJA); lo que va por unidad no tiene peso.
+    kilos (v) { return Number(v || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' kg' },
     nombreTipo (tipo) { return tipo ? (NOMBRES_TIPO[tipo] || tipo) : '' },
     colorEstado (estado) {
       const e = this.estados.find(x => x.clave === estado)
@@ -668,6 +679,7 @@ export default {
         { label: 'Cliente', value: 'cliente' },
         { label: 'Zona', value: 'zona' },
         { label: 'Total', value: 'total', format: '#,##0.00' },
+        { label: 'Peso (kg)', value: 'peso', format: '#,##0.00' },
         { label: 'Tipo pago', value: 'tipo_pago' },
         { label: 'Estado', value: 'estado' },
         { label: 'Efectivo', value: 'efectivo', format: '#,##0.00' },
@@ -686,11 +698,12 @@ export default {
       const esc = t => String(t ?? '').replace(/[&<>"]/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[s]))
       const bloque = (titulo, lista) => !lista.length ? '' : `
         <h3>${esc(titulo)} (${lista.length})</h3>
-        <table><tr><th>#</th><th>Nro</th><th>Pedido</th><th>Cliente</th><th>Zona</th><th>Total</th><th>Pago</th><th>Efectivo</th><th>QR</th><th>Obs.</th></tr>
+        <table><tr><th>#</th><th>Nro</th><th>Pedido</th><th>Cliente</th><th>Zona</th><th>Total</th><th>Peso kg</th><th>Pago</th><th>Efectivo</th><th>QR</th><th>Obs.</th></tr>
         ${lista.map((r, i) => `<tr><td>${i + 1}</td><td>${r.factura_id}</td><td>${r.pedido_nro || 'DIR'}</td><td>${esc(r.cliente)}</td>
-          <td>${esc(r.zona)}</td><td class="r">${this.money(r.total)}</td><td>${esc(r.tipago || r.tipo_pago)}</td>
+          <td>${esc(r.zona)}</td><td class="r">${this.money(r.total)}</td><td class="r">${this.money(r.peso)}</td><td>${esc(r.tipago || r.tipo_pago)}</td>
           <td class="r">${this.money(r.efectivo)}</td><td class="r">${this.money(r.qr)}</td><td>${esc(r.observacion || '')}</td></tr>`).join('')}
-        <tr><td colspan="5" class="r"><b>Total</b></td><td class="r"><b>${this.money(lista.reduce((s, r) => s + r.total, 0))}</b></td><td></td>
+        <tr><td colspan="5" class="r"><b>Total</b></td><td class="r"><b>${this.money(lista.reduce((s, r) => s + r.total, 0))}</b></td>
+          <td class="r"><b>${this.money(lista.reduce((s, r) => s + (r.peso || 0), 0))}</b></td><td></td>
           <td class="r"><b>${this.money(lista.reduce((s, r) => s + r.efectivo, 0))}</b></td><td class="r"><b>${this.money(lista.reduce((s, r) => s + r.qr, 0))}</b></td><td></td></tr>
         </table>`
       const html = `<style>
@@ -699,7 +712,7 @@ export default {
         </style>
         <h2>ENTREGAS DEL DÍA · ${esc(placa)}</h2>
         <div>Jornada ${esc(this.jornada)}${this.tipo ? ' · ' + esc(this.nombreTipo(this.tipo)) : ''} ·
-          ${this.avance(c).cerrados}/${this.avance(c).total} clientes (${this.avance(c).porcentaje}%) · ${c.cerrados}/${c.total} boletas · Efectivo ${this.money(c.efectivo)} · QR ${this.money(c.qr)}</div>
+          ${this.avance(c).cerrados}/${this.avance(c).total} clientes (${this.avance(c).porcentaje}%) · ${c.cerrados}/${c.total} boletas · Monto ${this.money(c.monto)} · Peso ${this.kilos(c.peso)} · Efectivo ${this.money(c.efectivo)} · QR ${this.money(c.qr)}</div>
         ${this.estados.map(e => bloque(e.label.toUpperCase(), filas.filter(r => r.estado === e.clave))).join('')}`
       const div = document.createElement('div')
       div.innerHTML = html

@@ -109,6 +109,7 @@ class EntregaFacturaController extends Controller
             'cerrados' => $cerrados,
             'porcentaje' => $total ? (int) round($cerrados * 100 / $total) : 0,
             'monto' => round($comprobantes->sum('total'), 2),
+            'peso' => round($comprobantes->sum('peso'), 2),
             'efectivo' => round($comprobantes->sum('efectivo'), 2),
             'qr' => round($comprobantes->sum('qr'), 2),
             'credito' => round($comprobantes->where('credito', true)->whereIn('estado', ['ENTREGADO', 'RETORNO PARCIAL'])->sum('cobrable'), 2),
@@ -142,7 +143,8 @@ class EntregaFacturaController extends Controller
             ->get([
                 'f.id', 'f.tipo_comprobante', 'f.nro_factura', 'f.pedido_nro', 'f.pedido_tipo',
                 'f.cliente_id', 'f.total', 'f.tipo_pago', 'f.fecha', 'f.hora',
-                'f.estado as estado_factura', 'f.motivo_anulacion',
+                'f.estado as estado_factura', 'f.motivo_anulacion', 'f.anulacion_observacion',
+                'f.anulado_at', 'f.anulado_por',
                 DB::raw("TRIM(COALESCE(f.placa, '')) as placa_directa"),
                 DB::raw("TRIM(COALESCE(f.nombre, '')) as nombre"),
                 DB::raw("TRIM(COALESCE(f.nit, '')) as nit"),
@@ -189,8 +191,33 @@ class EntregaFacturaController extends Controller
             ->keyBy('factura_id');
         $cargas = DB::table('carga_verificaciones')->whereIn('factura_id', $ids)
             ->get(['factura_id', 'verificado', 'observado', 'nro_canasta'])->keyBy('factura_id');
+        // Peso de cada comprobante en kg: lo pesado (KG y CAJA); lo que va por
+        // unidad no tiene peso cargado y no suma.
+        $pesos = DB::table('factura_detalles')->whereIn('factura_id', $ids)->whereNull('deleted_at')
+            ->groupBy('factura_id')
+            ->pluck(DB::raw('SUM(COALESCE(peso, 0))'), 'factura_id');
 
-        return $facturas->map(function ($f) use ($pedidos, $colorDirecta, $zonas, $entregas, $cargas) {
+        // De los anulados: quien los anulo y que comprobante salio en su lugar
+        // (refacturado: modificacion_padre_id; retorno parcial: factura_origen_id).
+        $anulados = $facturas->where('estado_factura', 'ANULADO');
+        $anuladores = collect();
+        $reemplazos = [];
+        if ($anulados->isNotEmpty()) {
+            $codigos = $anulados->pluck('anulado_por')->filter()->unique()->values()->all();
+            $anuladores = $codigos ? DB::table('personal')->whereIn('CodAut', $codigos)
+                ->pluck(DB::raw("TRIM(CONCAT(TRIM(Nombre1), ' ', TRIM(App1)))"), 'CodAut') : collect();
+            $idsAnulados = $anulados->pluck('id')->all();
+            $hijos = DB::table('facturas')->whereNull('deleted_at')
+                ->where(function ($w) use ($idsAnulados) {
+                    $w->whereIn('modificacion_padre_id', $idsAnulados)->orWhereIn('factura_origen_id', $idsAnulados);
+                })
+                ->orderBy('id')->get(['id', 'modificacion_padre_id', 'factura_origen_id']);
+            foreach ($hijos as $h) {
+                $reemplazos[$h->modificacion_padre_id ?: $h->factura_origen_id] = (int) $h->id;
+            }
+        }
+
+        return $facturas->map(function ($f) use ($pedidos, $colorDirecta, $zonas, $entregas, $cargas, $pesos, $anuladores, $reemplazos) {
             if ($f->pedido_nro) {
                 $pedido = $pedidos->get($f->pedido_nro . '-' . strtoupper(trim((string) $f->pedido_tipo)));
                 $placa = $pedido->placa ?? '';
@@ -232,6 +259,7 @@ class EntregaFacturaController extends Controller
                 'zona_hex' => $hex,
                 'zona' => $hex ? ($zonas[$hex] ?? '') : '',
                 'total' => $total,
+                'peso' => round((float) ($pesos[$f->id] ?? 0), 2),
                 'tipo_pago' => $f->tipo_pago,
                 'credito' => $credito,
                 'estado' => $estado,
@@ -240,10 +268,22 @@ class EntregaFacturaController extends Controller
                 'cobrable' => $entrega && $cobrada ? round((float) $entrega->monto, 2) : $total,
                 'efectivo' => $cobrada ? round((float) $entrega->monto_efectivo, 2) : 0.0,
                 'qr' => $cobrada ? round((float) $entrega->monto_qr, 2) : 0.0,
-                // En los anulados la nota es el motivo de la anulacion.
-                'observacion' => $anulado
-                    ? (trim((string) $f->motivo_anulacion) ?: null)
-                    : (trim((string) ($entrega->observacion ?? '')) ?: null),
+                'observacion' => $anulado ? null : (trim((string) ($entrega->observacion ?? '')) ?: null),
+                // Por que se anulo: la observacion es lo que escribieron (NO
+                // RECOGIO, BLOQUEOS...); el motivo es el codigo de Impuestos.
+                'anulacion' => $anulado ? [
+                    'observacion' => trim((string) $f->anulacion_observacion) ?: null,
+                    'motivo' => trim((string) $f->motivo_anulacion) ?: null,
+                    'fecha' => $f->anulado_at ? date('d/m/Y H:i', strtotime($f->anulado_at)) : null,
+                    'por' => $f->anulado_por ? ($anuladores[$f->anulado_por] ?? null) : null,
+                    'reemplazo_id' => $reemplazos[$f->id] ?? null,
+                    // Lo que reporto el caminero antes de la anulacion: su
+                    // estado (NO ENTREGADO, RECHAZADO...) y su comentario.
+                    'entrega_estado' => $entrega ? (trim((string) $entrega->estado) ?: null) : null,
+                    'entrega_comentario' => $entrega ? (trim((string) $entrega->observacion) ?: null) : null,
+                    'entrega_por' => $entrega ? (trim((string) $entrega->despachador) ?: null) : null,
+                    'entrega_hora' => $entrega ? substr((string) $entrega->hora, 0, 5) : null,
+                ] : null,
                 'entrega_hora' => $entrega ? substr((string) $entrega->hora, 0, 5) : null,
                 'caminero' => $entrega ? trim((string) $entrega->despachador) : null,
                 'carga' => $carga ? ($carga->observado ? 'OBSERVADA' : ($carga->verificado ? 'VERIFICADA' : 'PENDIENTE')) : 'PENDIENTE',

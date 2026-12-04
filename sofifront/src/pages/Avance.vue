@@ -121,6 +121,26 @@
                     <span v-if="v.entrega_hora" class="q-ml-xs">{{ v.entrega_hora }}</span>
                     <span v-if="v.observacion" class="q-ml-xs text-italic">{{ v.observacion }}</span>
                   </q-item-label>
+                  <!-- Por que se anulo: lo que escribieron al anular, el motivo
+                       de Impuestos, quien y cuando, y lo que salio en su lugar. -->
+                  <div v-if="v.anulacion" class="motivo-anulacion q-mt-xs">
+                    <div class="text-weight-bold">
+                      Anulado: {{ v.anulacion.observacion || v.anulacion.motivo || 'sin motivo registrado' }}
+                    </div>
+                    <div v-if="v.anulacion.observacion && v.anulacion.motivo">Motivo SIN: {{ v.anulacion.motivo }}</div>
+                    <div v-if="v.anulacion.por || v.anulacion.fecha">
+                      {{ v.anulacion.por ? 'Por ' + v.anulacion.por : '' }}{{ v.anulacion.fecha ? ' el ' + v.anulacion.fecha : '' }}
+                    </div>
+                    <div v-if="v.anulacion.reemplazo_id">Reemplazado por #{{ v.anulacion.reemplazo_id }}</div>
+                    <!-- Lo que reporto el caminero en la entrega. -->
+                    <div v-if="v.anulacion.entrega_estado || v.anulacion.entrega_comentario" class="comentario-caminero q-mt-xs">
+                      <q-icon name="local_shipping" size="13px"/>
+                      Caminero<span v-if="v.anulacion.entrega_por"> {{ v.anulacion.entrega_por }}</span><span
+                        v-if="v.anulacion.entrega_hora"> ({{ v.anulacion.entrega_hora }})</span>:
+                      <b v-if="v.anulacion.entrega_estado">{{ v.anulacion.entrega_estado }}</b>
+                      <span v-if="v.anulacion.entrega_comentario"> · “{{ v.anulacion.entrega_comentario }}”</span>
+                    </div>
+                  </div>
                 </q-item-section>
                 <q-item-section side>
                   <div class="text-weight-bold text-black">{{ money(v.total) }}</div>
@@ -390,6 +410,8 @@ export default {
 .fila-no-entregado { background: #fff8e1; }
 .fila-rechazado { background: #ffebee; }
 .fila-anulado { background: #ffcdd2; }
+.motivo-anulacion { font-size: 11.5px; color: #b71c1c; line-height: 1.35; }
+.comentario-caminero { color: #4e342e; background: #fff3e0; border-radius: 4px; padding: 2px 6px; }
 .fila-anulado .q-item__label:first-child { text-decoration: line-through; }
 .tabla-detalle { border-collapse: collapse; font-size: 11.5px; width: 100%; }
 .tabla-detalle td { padding: 1px 6px; }

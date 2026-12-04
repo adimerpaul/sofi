@@ -5407,6 +5407,10 @@ class FacturacionController extends Controller
                     'descuento'        => (float) $f->descuento,
                     'total'            => (float) $f->total,
                     'impreso_veces'    => (int) $f->impreso_veces,
+                    // Por que se anulo: lo elegido en Facturacion y el motivo de Impuestos.
+                    'anulacion_motivo' => $f->estado === 'ANULADO' ? (trim((string) $f->anulacion_observacion) ?: null) : null,
+                    'anulacion_siat'   => $f->estado === 'ANULADO' ? (trim((string) $f->motivo_anulacion) ?: null) : null,
+                    'anulado_at'       => $f->estado === 'ANULADO' && $f->anulado_at ? date('d/m/Y H:i', strtotime((string) $f->anulado_at)) : null,
                 ];
             })->values()]);
         }
@@ -5442,6 +5446,16 @@ class FacturacionController extends Controller
             : $this->reportePdf($contenido, $filas, $request);
     }
 
+    /** " · Motivo: NO RECOGIO (FACTURA MAL EMITIDA)", o '' si no hay motivo. */
+    private function textoMotivoAnulacion($f)
+    {
+        $propio = trim((string) $f->anulacion_observacion);
+        $siat = trim((string) $f->motivo_anulacion);
+        if ($propio === '' && $siat === '') return '';
+
+        return ' · Motivo: ' . ($propio !== '' ? $propio . ($siat !== '' ? ' (' . $siat . ')' : '') : $siat);
+    }
+
     /** Una fila por comprobante. */
     private function filasVentas($facturas)
     {
@@ -5455,10 +5469,14 @@ class FacturacionController extends Controller
                 'cliente'   => $f->nombre ?: 'Sin cliente',
                 'nit'       => $f->nit ?: '—',
                 'pago'      => $f->tipo_pago,
-                'estado'    => $f->estado . ($f->estado_siat ? ' / ' . $f->estado_siat : ''),
+                // En las anuladas va tambien por que se anularon.
+                'estado'    => $f->estado . ($f->estado_siat ? ' / ' . $f->estado_siat : '')
+                    . ($f->estado === 'ANULADO' ? $this->textoMotivoAnulacion($f) : ''),
                 'subtotal'  => (float) $f->subtotal,
                 'descuento' => (float) $f->descuento,
                 'total'     => (float) $f->total,
+                // Las anuladas se listan (para que no falte ningun numero) pero no suman.
+                'anulado'   => $f->estado === 'ANULADO',
             ];
         })->all();
     }
@@ -5669,12 +5687,16 @@ class FacturacionController extends Controller
 
         $cuerpo = '';
         $totales = [];
+        $anuladas = 0;
         foreach ($filas as $i => $fila) {
-            $par = $i % 2 ? " class='par'" : '';
-            $cuerpo .= "<tr$par>";
+            // Una anulada se ve (tachada) pero no entra al total.
+            $anulada = !empty($fila['anulado']);
+            $anuladas += $anulada ? 1 : 0;
+            $clases = trim(($i % 2 ? 'par' : '') . ($anulada ? ' anulada' : ''));
+            $cuerpo .= $clases !== '' ? "<tr class='$clases'>" : '<tr>';
             foreach ($columnas as list($etiqueta, $clave, $ancho, $esImporte)) {
                 $valor = $fila[$clave];
-                if ($esImporte) {
+                if ($esImporte && !$anulada) {
                     $totales[$clave] = ($totales[$clave] ?? 0) + (float) $valor;
                 }
                 $cuerpo .= $esImporte
@@ -5691,7 +5713,8 @@ class FacturacionController extends Controller
         $primera = true;
         foreach ($columnas as list($etiqueta, $clave, $ancho, $esImporte)) {
             if ($primera) {
-                $pie .= "<td colspan='1'><b>TOTAL (" . count($filas) . ")</b></td>";
+                $pie .= "<td colspan='1'><b>TOTAL (" . (count($filas) - $anuladas) . ")</b>"
+                    . ($anuladas ? "<br><span style='font-size:7px'>+ $anuladas anulada(s), no suman</span>" : '') . '</td>';
                 $primera = false;
                 continue;
             }
@@ -5708,6 +5731,8 @@ class FacturacionController extends Controller
             .rep td { font-size: 8px; padding: 4px; border-bottom: 1px solid #E0E0E0 }
             .rep td.r { text-align: right }
             .rep tr.par td { background: #F5F7F8 }
+            .rep tr.anulada td { color: #C62828; background: #FFEBEE }
+            .rep tr.anulada td.r { text-decoration: line-through }
             .rep tr.total td { background: #ECEFF1; border-top: 2px solid #37474F; font-size: 8.5px }
             .tit-rep { text-align: center; margin-bottom: 2px }
             .tit-rep h1 { font-size: 13px; margin: 0; letter-spacing: 1px }
@@ -6000,23 +6025,40 @@ class FacturacionController extends Controller
         }
 
         $fila = 5;
+        $anuladas = 0;
         foreach ($filas as $registro) {
             foreach ($columnas as $i => list($etiqueta, $clave, $ancho, $esImporte)) {
                 $hoja->setCellValueByColumnAndRow($i + 1, $fila, $registro[$clave]);
             }
+            // Las anuladas se listan en rojo y no entran al total.
+            if (!empty($registro['anulado'])) {
+                $anuladas++;
+                $hoja->getStyle('A' . $fila . ':' . $ultima . $fila)->applyFromArray([
+                    'font' => ['color' => ['rgb' => 'C62828']],
+                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFEBEE']],
+                ]);
+            }
             $fila++;
         }
 
+        // Con anuladas en la lista el total va ya calculado sin ellas (un
+        // SUMIF con comodin no lo calculan igual todas las planillas).
         $sumables = $this->sumablesReporte($contenido);
-        $hoja->setCellValue('A' . $fila, 'TOTAL (' . count($filas) . ')');
+        $hoja->setCellValue('A' . $fila, 'TOTAL (' . (count($filas) - $anuladas) . ')'
+            . ($anuladas ? ' + ' . $anuladas . ' anulada(s), no suman' : ''));
         foreach ($columnas as $i => list($etiqueta, $clave, $ancho, $esImporte)) {
             if (!in_array($clave, $sumables, true)) {
                 continue;
             }
             $letra = Coordinate::stringFromColumnIndex($i + 1);
+            $rango = $letra . '5:' . $letra . ($fila - 1);
             $hoja->setCellValue(
                 $letra . $fila,
-                '=SUM(' . $letra . '5:' . $letra . ($fila - 1) . ')'
+                $anuladas
+                    ? round(array_sum(array_map(function ($r) use ($clave) {
+                        return empty($r['anulado']) ? (float) $r[$clave] : 0;
+                    }, $filas)), 2)
+                    : '=SUM(' . $rango . ')'
             );
         }
 

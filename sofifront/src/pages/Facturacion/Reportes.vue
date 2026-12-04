@@ -906,8 +906,9 @@
         </div>
 
         <div class="text-caption text-grey-7 q-mt-xs">
-          Solo facturas (no vouchers) emitidas en Facturación durante el mes, sin las anuladas. Se cuenta por fecha de
-          emisión, que es como se declaran al SIAT. El Excel y el PDF traen el mes completo.
+          Solo facturas (no vouchers) emitidas en Facturación durante el mes. Las anuladas también se listan (en rojo)
+          para que no falte ningún número, pero no suman en los totales. Se cuenta por fecha de emisión, que es como se
+          declaran al SIAT. El Excel y el PDF traen el mes completo.
         </div>
 
         <div class="row q-col-gutter-sm q-mt-xs">
@@ -933,9 +934,30 @@
             </q-input>
           </template>
           <template v-slot:body-cell-estado_siat="props">
-            <q-td :props="props">
-              <q-badge :color="props.value === 'VALIDADA' ? 'positive' : 'negative'"
+            <q-td :props="props" :class="props.row.estado === 'ANULADO' ? 'fila-fact-anulada' : ''">
+              <q-badge v-if="props.row.estado === 'ANULADO'" color="red-10" label="ANULADA">
+                <q-tooltip>{{ props.value || 'Anulada' }}</q-tooltip>
+              </q-badge>
+              <q-badge v-else :color="props.value === 'VALIDADA' ? 'positive' : 'negative'"
                        :label="props.value || 'NO ENVIADA'"/>
+            </q-td>
+          </template>
+          <template v-slot:body-cell-anulacion_motivo="props">
+            <q-td :props="props" :class="props.row.estado === 'ANULADO' ? 'fila-fact-anulada' : ''">
+              <template v-if="props.row.estado === 'ANULADO'">
+                <div class="text-weight-bold">{{ props.row.anulacion_motivo || props.row.anulacion_siat || 'Sin motivo' }}</div>
+                <div v-if="props.row.anulacion_motivo && props.row.anulacion_siat" class="text-caption">SIN: {{ props.row.anulacion_siat }}</div>
+                <div v-if="props.row.anulado_at" class="text-caption">{{ props.row.anulado_at }}</div>
+              </template>
+            </q-td>
+          </template>
+          <!-- Las anuladas en rojo y con los montos tachados: no suman. -->
+          <template v-for="col in ['nro_factura', 'fecha', 'cliente', 'nit', 'pedido_nro', 'placa', 'tipo_pago', 'subtotal', 'descuento', 'total']"
+                    :key="col" v-slot:[`body-cell-${col}`]="props">
+            <q-td :props="props" :class="props.row.estado === 'ANULADO' ? 'fila-fact-anulada' : ''">
+              <span :class="props.row.estado === 'ANULADO' && ['subtotal', 'descuento', 'total'].includes(col) ? 'monto-anulado' : ''">
+                {{ props.value }}
+              </span>
             </q-td>
           </template>
           <template v-slot:body-cell-acciones="props">
@@ -975,11 +997,14 @@
           </template>
           <template v-slot:bottom-row>
             <q-tr class="text-weight-bold bg-grey-2">
-              <q-td colspan="7" class="text-right">Total ({{ factVisibles.length }} facturas)</q-td>
-              <q-td class="text-right">{{ bs(sumaFact(factVisibles, 'subtotal')) }}</q-td>
-              <q-td class="text-right">{{ bs(sumaFact(factVisibles, 'descuento')) }}</q-td>
-              <q-td class="text-right">{{ bs(sumaFact(factVisibles, 'total')) }}</q-td>
-              <q-td colspan="2"/>
+              <q-td colspan="7" class="text-right">
+                Total ({{ factVigentes.length }} facturas<template v-if="factVisibles.length > factVigentes.length">
+                  · {{ factVisibles.length - factVigentes.length }} anuladas no suman</template>)
+              </q-td>
+              <q-td class="text-right">{{ bs(sumaFact(factVigentes, 'subtotal')) }}</q-td>
+              <q-td class="text-right">{{ bs(sumaFact(factVigentes, 'descuento')) }}</q-td>
+              <q-td class="text-right">{{ bs(sumaFact(factVigentes, 'total')) }}</q-td>
+              <q-td colspan="3"/>
             </q-tr>
           </template>
         </q-table>
@@ -1115,7 +1140,8 @@ export default {
       opcionesSiatFact: [
         { label: 'Todas', value: '' },
         { label: 'Validadas', value: 'VALIDADA' },
-        { label: 'No validadas', value: 'PENDIENTE' }
+        { label: 'No validadas', value: 'PENDIENTE' },
+        { label: 'Anuladas', value: 'ANULADO' }
       ],
       columnasFact: [
         { name: 'nro_factura', label: 'Nro factura', field: 'nro_factura', align: 'left', sortable: true },
@@ -1130,6 +1156,9 @@ export default {
         { name: 'descuento', label: 'Desc. Bs', field: 'descuento', align: 'right', sortable: true, format: v => this.bs(v) },
         { name: 'total', label: 'Total Bs', field: 'total', align: 'right', sortable: true, format: v => this.bs(v) },
         { name: 'estado_siat', label: 'SIAT', field: 'estado_siat', align: 'center', sortable: true },
+        // Solo en las anuladas: por que se anulo.
+        { name: 'anulacion_motivo', label: 'Motivo anulación', field: f => f.anulacion_motivo || f.anulacion_siat || '',
+          align: 'left', sortable: true },
         { name: 'acciones', label: '', field: 'id', align: 'center' }
       ],
       // Base de ventas: por fecha de entrega, por defecto hoy.
@@ -1256,10 +1285,17 @@ export default {
     }
   },
   computed: {
+    // Trae tambien las anuladas, para que la numeracion no tenga huecos.
     factVisibles () {
       const siat = this.fact.siat
       if (!siat) return this.fact.filas
-      return this.fact.filas.filter(f => siat === 'VALIDADA' ? f.estado_siat === 'VALIDADA' : f.estado_siat !== 'VALIDADA')
+      if (siat === 'ANULADO') return this.fact.filas.filter(f => f.estado === 'ANULADO')
+      const vigentes = this.fact.filas.filter(f => f.estado !== 'ANULADO')
+      return vigentes.filter(f => siat === 'VALIDADA' ? f.estado_siat === 'VALIDADA' : f.estado_siat !== 'VALIDADA')
+    },
+    // Las que cuentan para totales y tarjetas: sin las anuladas.
+    factVigentes () {
+      return this.factVisibles.filter(f => f.estado !== 'ANULADO')
     },
     etiquetaMesFact () {
       if (!this.fact.mes) return ''
@@ -1269,13 +1305,15 @@ export default {
       return meses[Number(m) - 1] + ' ' + a
     },
     tarjetasFact () {
-      const filas = this.factVisibles
+      const filas = this.factVigentes
+      const anuladas = this.factVisibles.length - filas.length
       const total = this.sumaFact(filas, 'total')
       const pago = tipo => filas.filter(f => String(f.tipo_pago || '').toUpperCase().includes(tipo))
       const validadas = filas.filter(f => f.estado_siat === 'VALIDADA').length
       const dias = new Set(filas.map(f => f.fecha)).size
       return [
-        { titulo: 'Facturas', valor: filas.length, sub: new Set(filas.map(f => f.nit || f.cliente)).size + ' clientes' },
+        { titulo: 'Facturas', valor: filas.length,
+          sub: new Set(filas.map(f => f.nit || f.cliente)).size + ' clientes' + (anuladas ? ' · ' + anuladas + ' anuladas' : '') },
         { titulo: 'Total facturado Bs', valor: this.bs(total), clase: 'text-positive',
           sub: 'Descuentos Bs ' + this.bs(this.sumaFact(filas, 'descuento')) },
         { titulo: 'Efectivo Bs', valor: this.bs(this.sumaFact(pago('EFECTIVO'), 'total')),
@@ -1373,8 +1411,8 @@ export default {
       const [a, m] = this.fact.mes.split('-').map(Number)
       const ultimo = new Date(a, m, 0).getDate()
       return {
+        // Sin filtro de estado: tambien las anuladas, para que no falte ningun numero.
         tipo: 'FACTURA',
-        estado: 'ACTIVO',
         contenido: 'ventas',
         desde: this.fact.mes + '-01',
         hasta: this.fact.mes + '-' + String(ultimo).padStart(2, '0')
@@ -1869,6 +1907,8 @@ export default {
 </script>
 
 <style scoped>
+.fila-fact-anulada { background: #ffebee; color: #c62828; }
+.monto-anulado { text-decoration: line-through; }
 .tarjeta {
   padding: 4px 8px;
   text-align: center;
